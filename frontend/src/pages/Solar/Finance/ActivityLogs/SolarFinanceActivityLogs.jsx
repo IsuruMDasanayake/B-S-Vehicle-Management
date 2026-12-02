@@ -50,6 +50,18 @@ const EVENT_CONFIG = {
     bg: 'rgba(245, 158, 11, 0.12)',
     icon: FileText
   },
+  voucher_updated: {
+    label: 'Voucher Updated',
+    color: '#3b82f6',
+    bg: 'rgba(59, 130, 246, 0.12)',
+    icon: FileText
+  },
+  voucher_deleted: {
+    label: 'Voucher Deleted',
+    color: '#ef4444',
+    bg: 'rgba(239, 68, 68, 0.12)',
+    icon: XCircle
+  },
   voucher_printed: {
     label: 'Voucher Printed (PDF)',
     color: '#059669',
@@ -421,6 +433,8 @@ export default function SolarFinanceActivityLogs() {
               <option value="cash_request_rejected">Rejected Requests</option>
               <option value="cash_disbursed">Cash Disbursed</option>
               <option value="voucher_created">Petty Cash Vouchers</option>
+              <option value="voucher_updated">Vouchers Updated</option>
+              <option value="voucher_deleted">Vouchers Deleted</option>
               <option value="voucher_printed">Vouchers Printed (PDF)</option>
               <option value="voucher_verified">QR Verifications</option>
               <option value="role_updated">Role & Limit Changes</option>
