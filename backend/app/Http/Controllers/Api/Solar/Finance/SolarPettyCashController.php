@@ -106,7 +106,8 @@ class SolarPettyCashController extends Controller
                 $receiptUrl = asset('storage/' . $path);
             }
 
-            $voucherNo = 'PCV-' . date('Ym') . '-' . sprintf('%04d', SolarPettyCashTransaction::count() + 1);
+            $nextSeq = (SolarPettyCashTransaction::max('id') ?? 0) + 1;
+            $voucherNo = 'PCV-' . date('Ym') . '-' . sprintf('%04d', $nextSeq);
 
             $transaction = SolarPettyCashTransaction::create([
                 'account_id'       => $account->id,
@@ -140,6 +141,160 @@ class SolarPettyCashController extends Controller
             return response()->json([
                 'message'     => 'Petty Cash Voucher created successfully',
                 'transaction' => $transaction->load(['account', 'recorder:id,name']),
+                'new_balance' => $account->current_balance,
+            ]);
+        });
+    }
+
+    /**
+     * Update an existing PCV transaction & reconcile float account balance(s).
+     */
+    public function updateTransaction(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'account_id'       => 'required|exists:solar_petty_cash_accounts,id',
+            'type'             => 'required|in:expense,replenishment',
+            'amount'           => 'required|numeric|min:1',
+            'paid_to'          => 'nullable|string|max:150',
+            'category'         => 'required|string',
+            'solar_project_id' => 'nullable|exists:solar_projects,id',
+            'receipt'          => 'nullable|image|max:10240',
+            'notes'            => 'nullable|string',
+        ]);
+
+        return DB::transaction(function () use ($request, $validated, $id) {
+            $transaction = SolarPettyCashTransaction::lockForUpdate()->findOrFail($id);
+
+            $oldAccountId = (int) $transaction->account_id;
+            $newAccountId = (int) $validated['account_id'];
+
+            // Lock accounts in deterministic order to avoid deadlocks
+            if ($oldAccountId === $newAccountId) {
+                $oldAccount = SolarPettyCashAccount::lockForUpdate()->findOrFail($oldAccountId);
+                $newAccount = $oldAccount;
+            } else {
+                $ids = [$oldAccountId, $newAccountId];
+                sort($ids);
+                $locked = SolarPettyCashAccount::whereIn('id', $ids)->lockForUpdate()->get()->keyBy('id');
+                $oldAccount = $locked->get($oldAccountId);
+                $newAccount = $locked->get($newAccountId);
+            }
+
+            // 1. Reverse previous transaction impact on oldAccount
+            if ($transaction->type === 'expense') {
+                $oldAccount->current_balance += $transaction->amount;
+            } else {
+                if ($oldAccount->current_balance < $transaction->amount && $oldAccountId !== $newAccountId) {
+                    return response()->json([
+                        'message' => 'Cannot move replenishment because its funds have already been spent from the original account.'
+                    ], 422);
+                }
+                $oldAccount->current_balance -= $transaction->amount;
+            }
+
+            // 2. Apply new transaction impact on newAccount
+            if ($validated['type'] === 'expense') {
+                if ($newAccount->current_balance < $validated['amount']) {
+                    return response()->json([
+                        'message' => 'Insufficient petty cash balance in the selected account float.'
+                    ], 422);
+                }
+                $newAccount->current_balance -= $validated['amount'];
+            } else {
+                $newAccount->current_balance += $validated['amount'];
+            }
+
+            if ($oldAccount->current_balance < 0) {
+                return response()->json([
+                    'message' => 'This change would result in a negative balance for the float account.'
+                ], 422);
+            }
+
+            // 3. Handle optional new receipt photo
+            $receiptUrl = $transaction->receipt_url;
+            if ($request->hasFile('receipt')) {
+                $path = $request->file('receipt')->store('finance/pcv_receipts', 'public');
+                $receiptUrl = asset('storage/' . $path);
+            }
+
+            $oldAmount = $transaction->amount;
+            $transaction->update([
+                'account_id'       => $newAccount->id,
+                'type'             => $validated['type'],
+                'amount'           => $validated['amount'],
+                'paid_to'          => $validated['paid_to'] ?? '',
+                'category'         => $validated['category'],
+                'solar_project_id' => $validated['solar_project_id'] ?? $newAccount->solar_project_id,
+                'receipt_url'      => $receiptUrl,
+                'notes'            => $validated['notes'] ?? '',
+            ]);
+
+            $oldAccount->save();
+            if ($oldAccountId !== $newAccountId) {
+                $newAccount->save();
+            }
+
+            \App\Services\SolarFinanceActivityService::log(
+                'voucher_updated',
+                "Updated {$validated['type']} voucher #{$transaction->voucher_no} (LKR " . number_format($oldAmount, 2) . " → LKR " . number_format($validated['amount'], 2) . ")",
+                $transaction,
+                [
+                    'voucher_no' => $transaction->voucher_no,
+                    'old_amount' => $oldAmount,
+                    'amount'     => $validated['amount'],
+                    'type'       => $validated['type'],
+                ]
+            );
+
+            return response()->json([
+                'message'     => "Petty Cash Voucher #{$transaction->voucher_no} updated successfully",
+                'transaction' => $transaction->fresh(['account:id,account_name', 'project:id,name', 'recorder:id,name', 'approver:id,name']),
+                'new_balance' => $newAccount->current_balance,
+            ]);
+        });
+    }
+
+    /**
+     * Delete a PCV transaction & reverse its impact on the float account balance.
+     */
+    public function destroyTransaction($id)
+    {
+        return DB::transaction(function () use ($id) {
+            $transaction = SolarPettyCashTransaction::lockForUpdate()->findOrFail($id);
+            $account = SolarPettyCashAccount::lockForUpdate()->findOrFail($transaction->account_id);
+
+            if ($transaction->type === 'expense') {
+                $account->current_balance += $transaction->amount;
+            } else {
+                if ($account->current_balance < $transaction->amount) {
+                    return response()->json([
+                        'message' => 'Cannot delete this replenishment because its funds have already been spent.'
+                    ], 422);
+                }
+                $account->current_balance -= $transaction->amount;
+            }
+
+            $account->save();
+
+            $voucherNo = $transaction->voucher_no;
+            $amount = $transaction->amount;
+            $type = $transaction->type;
+
+            \App\Services\SolarFinanceActivityService::log(
+                'voucher_deleted',
+                "Deleted {$type} voucher #{$voucherNo} (LKR " . number_format($amount, 2) . ") and reversed float balance",
+                $transaction,
+                [
+                    'voucher_no' => $voucherNo,
+                    'amount'     => $amount,
+                    'type'       => $type,
+                ]
+            );
+
+            $transaction->delete();
+
+            return response()->json([
+                'message'     => "Petty Cash Voucher #{$voucherNo} deleted and float balance restored",
                 'new_balance' => $account->current_balance,
             ]);
         });

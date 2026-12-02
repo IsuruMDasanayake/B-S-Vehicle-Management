@@ -12,7 +12,9 @@ import {
   Building,
   Printer,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  Edit,
+  Trash2
 } from 'lucide-react';
 import api from '../../../../services/api';
 import toast from 'react-hot-toast';
@@ -40,6 +42,9 @@ const PettyCashList = () => {
 
   // Modals
   const [showVoucherModal, setShowVoucherModal] = useState(false);
+  const [editingVoucher, setEditingVoucher] = useState(null);
+  const [voucherToDelete, setVoucherToDelete] = useState(null);
+  const [deletingVoucher, setDeletingVoucher] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [selectedVoucherForPrint, setSelectedVoucherForPrint] = useState(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
@@ -93,7 +98,37 @@ const PettyCashList = () => {
     fetchData();
   }, []);
 
-  const handleCreateVoucher = async (e) => {
+  const openCreateVoucherModal = () => {
+    setEditingVoucher(null);
+    setVoucherForm({
+      account_id: accounts[0]?.id || '',
+      type: 'expense',
+      amount: '',
+      paid_to: '',
+      category: CATEGORIES[0],
+      solar_project_id: '',
+      notes: '',
+    });
+    setVoucherFile(null);
+    setShowVoucherModal(true);
+  };
+
+  const openEditVoucherModal = (tx) => {
+    setEditingVoucher(tx);
+    setVoucherForm({
+      account_id: tx.account_id || accounts[0]?.id || '',
+      type: tx.type || 'expense',
+      amount: tx.amount ?? '',
+      paid_to: tx.paid_to || '',
+      category: tx.category || CATEGORIES[0],
+      solar_project_id: tx.solar_project_id || '',
+      notes: tx.notes || '',
+    });
+    setVoucherFile(null);
+    setShowVoucherModal(true);
+  };
+
+  const handleSubmitVoucher = async (e) => {
     e.preventDefault();
     try {
       setSubmittingVoucher(true);
@@ -109,19 +144,42 @@ const PettyCashList = () => {
         data.append('receipt', voucherFile);
       }
 
-      await api.post('/solar/finance/petty-cash/transactions', data, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      if (editingVoucher) {
+        await api.post(`/solar/finance/petty-cash/transactions/${editingVoucher.id}`, data, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        toast.success(`Petty Cash Voucher ${editingVoucher.voucher_no} updated successfully!`);
+      } else {
+        await api.post('/solar/finance/petty-cash/transactions', data, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        toast.success('Petty Cash Voucher created successfully!');
+      }
 
-      toast.success('Petty Cash Voucher created successfully!');
       setShowVoucherModal(false);
+      setEditingVoucher(null);
       setVoucherForm(prev => ({ ...prev, amount: '', paid_to: '', notes: '' }));
       setVoucherFile(null);
       fetchData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create voucher');
+      toast.error(err.response?.data?.message || (editingVoucher ? 'Failed to update voucher' : 'Failed to create voucher'));
     } finally {
       setSubmittingVoucher(false);
+    }
+  };
+
+  const handleDeleteVoucher = async () => {
+    if (!voucherToDelete) return;
+    try {
+      setDeletingVoucher(true);
+      await api.delete(`/solar/finance/petty-cash/transactions/${voucherToDelete.id}`);
+      toast.success(`Voucher ${voucherToDelete.voucher_no} deleted and float balance restored!`);
+      setVoucherToDelete(null);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to delete voucher');
+    } finally {
+      setDeletingVoucher(false);
     }
   };
 
@@ -172,7 +230,7 @@ const PettyCashList = () => {
             <Plus size={16} /> New Float Account
           </button>
           <button
-            onClick={() => setShowVoucherModal(true)}
+            onClick={openCreateVoucherModal}
             className="btn"
             style={{ backgroundColor: '#10b981', color: '#fff', borderColor: '#10b981', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
           >
@@ -250,6 +308,7 @@ const PettyCashList = () => {
                 <th style={{ padding: '1rem' }}>Type</th>
                 <th style={{ padding: '1rem' }}>Amount</th>
                 <th style={{ padding: '1rem' }}>Payee / Category</th>
+                <th style={{ padding: '1rem' }}>Description</th>
                 <th style={{ padding: '1rem' }}>Recorded By</th>
                 <th style={{ padding: '1rem', textAlign: 'right' }}>Actions</th>
               </tr>
@@ -257,13 +316,13 @@ const PettyCashList = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
                     No vouchers recorded yet.
                   </td>
                 </tr>
@@ -305,11 +364,25 @@ const PettyCashList = () => {
                         <div style={{ fontWeight: 600 }}>{tx.paid_to || 'N/A'}</div>
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{tx.category}</div>
                       </td>
+                      <td style={{ padding: '1rem', maxWidth: '240px' }}>
+                        {tx.notes ? (
+                          <div style={{
+                            fontSize: '0.82rem',
+                            color: 'var(--text-primary)',
+                            lineHeight: 1.4,
+                            wordBreak: 'break-word',
+                          }}>
+                            {tx.notes}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>—</span>
+                        )}
+                      </td>
                       <td style={{ padding: '1rem', color: 'var(--text-secondary)' }}>
                         {tx.recorder?.name || 'Staff'}
                       </td>
                       <td style={{ padding: '1rem', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', alignItems: 'center' }}>
                           <button
                             onClick={() => {
                               setSelectedVoucherForPrint(tx);
@@ -317,11 +390,11 @@ const PettyCashList = () => {
                             }}
                             className="btn btn-secondary"
                             style={{
-                              padding: '0.35rem 0.65rem',
+                              padding: '0.35rem 0.55rem',
                               fontSize: '0.75rem',
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '0.35rem',
+                              justifyContent: 'center',
                               fontWeight: 600,
                               backgroundColor: '#f1f5f9',
                               border: '1px solid #cbd5e1',
@@ -329,7 +402,7 @@ const PettyCashList = () => {
                             }}
                             title="Print Official PCV"
                           >
-                            <Printer size={13} color="#10b981" /> Print PCV
+                            <Printer size={13} color="#10b981" />
                           </button>
 
                           {tx.receipt_url && (
@@ -344,6 +417,41 @@ const PettyCashList = () => {
                               <ExternalLink size={13} />
                             </a>
                           )}
+
+                          <button
+                            onClick={() => openEditVoucherModal(tx)}
+                            className="btn btn-ghost"
+                            style={{
+                              padding: '0.35rem 0.5rem',
+                              fontSize: '0.75rem',
+                              border: '1px solid var(--surface-2)',
+                              color: '#3b82f6',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                            title="Edit PCV"
+                          >
+                            <Edit size={13} />
+                          </button>
+
+                          <button
+                            onClick={() => setVoucherToDelete(tx)}
+                            className="btn btn-ghost"
+                            style={{
+                              padding: '0.35rem 0.5rem',
+                              fontSize: '0.75rem',
+                              border: '1px solid rgba(239, 68, 68, 0.25)',
+                              color: '#ef4444',
+                              backgroundColor: 'rgba(239, 68, 68, 0.06)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                            title="Delete PCV"
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -355,21 +463,23 @@ const PettyCashList = () => {
         </div>
       </div>
 
-      {/* New PCV Voucher Modal */}
+      {/* Create / Edit PCV Voucher Modal */}
       {showVoucherModal && (
         <div style={{
           position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', zIndex: 1100
         }}>
-          <div className="card" style={{ maxWidth: '520px', width: '100%', padding: '2rem' }}>
+          <div className="card" style={{ maxWidth: '540px', width: '100%', padding: '2rem', maxHeight: '92vh', overflowY: 'auto' }}>
             <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-              Record Petty Cash Voucher (PCV)
+              {editingVoucher ? `Edit Petty Cash Voucher (${editingVoucher.voucher_no})` : 'Record Petty Cash Voucher (PCV)'}
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-              Issue a disbursement or float replenishment into a petty cash account.
+              {editingVoucher
+                ? 'Update voucher details. The float account balance will be automatically recalculated.'
+                : 'Issue a disbursement or float replenishment into a petty cash account.'}
             </p>
 
-            <form onSubmit={handleCreateVoucher} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <form onSubmit={handleSubmitVoucher} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
               <div className="form-group">
                 <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
                   Select Float Account *
@@ -411,6 +521,8 @@ const PettyCashList = () => {
                   </label>
                   <input
                     type="number"
+                    step="0.01"
+                    min="1"
                     required
                     className="form-control"
                     value={voucherForm.amount}
@@ -453,6 +565,21 @@ const PettyCashList = () => {
 
               <div className="form-group">
                 <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                  Description / Expense Details *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  className="form-control"
+                  value={voucherForm.notes}
+                  onChange={(e) => setVoucherForm(prev => ({ ...prev, notes: e.target.value }))}
+                  placeholder="e.g. Fuel for site transport van (WP-CAB-4512), 20m DC cable & MC4 connectors..."
+                  style={{ width: '100%', resize: 'vertical', minHeight: '78px' }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
                   Attach Receipt Photo
                 </label>
                 <input
@@ -462,12 +589,24 @@ const PettyCashList = () => {
                   className="form-control"
                   style={{ width: '100%', padding: '0.4rem' }}
                 />
+                {editingVoucher?.receipt_url && !voucherFile && (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>Current receipt attached.</span>
+                    <a href={editingVoucher.receipt_url} target="_blank" rel="noreferrer" style={{ color: '#10b981', fontWeight: 600 }}>
+                      View existing
+                    </a>
+                    <span>(upload a new file to replace)</span>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
                 <button
                   type="button"
-                  onClick={() => setShowVoucherModal(false)}
+                  onClick={() => {
+                    setShowVoucherModal(false);
+                    setEditingVoucher(null);
+                  }}
                   className="btn btn-ghost"
                 >
                   Cancel
@@ -478,10 +617,66 @@ const PettyCashList = () => {
                   className="btn btn-primary"
                   style={{ backgroundColor: '#10b981', color: '#fff', borderColor: '#10b981' }}
                 >
-                  {submittingVoucher ? 'Recording...' : 'Record PCV'}
+                  {submittingVoucher
+                    ? (editingVoucher ? 'Saving...' : 'Recording...')
+                    : (editingVoucher ? 'Save Changes' : 'Record PCV')}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete PCV Confirmation Modal */}
+      {voucherToDelete && (
+        <div style={{
+          position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', zIndex: 1150
+        }}>
+          <div className="card" style={{ maxWidth: '440px', width: '100%', padding: '1.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+              <div style={{
+                width: '40px', height: '40px', borderRadius: '10px',
+                backgroundColor: 'rgba(239, 68, 68, 0.12)', color: '#ef4444',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+              }}>
+                <Trash2 size={20} />
+              </div>
+              <div>
+                <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
+                  Delete Petty Cash Voucher?
+                </h3>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  {voucherToDelete.voucher_no} · LKR {Number(voucherToDelete.amount).toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: 1.5 }}>
+              Are you sure you want to permanently delete this <strong>{voucherToDelete.type}</strong> voucher for{' '}
+              <strong>{voucherToDelete.paid_to || voucherToDelete.category}</strong>? The{' '}
+              <strong>{voucherToDelete.account?.account_name}</strong> float balance will be automatically adjusted.
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                disabled={deletingVoucher}
+                onClick={() => setVoucherToDelete(null)}
+                className="btn btn-ghost"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingVoucher}
+                onClick={handleDeleteVoucher}
+                className="btn"
+                style={{ backgroundColor: '#ef4444', color: '#fff', borderColor: '#ef4444' }}
+              >
+                {deletingVoucher ? 'Deleting...' : 'Delete Voucher'}
+              </button>
+            </div>
           </div>
         </div>
       )}
