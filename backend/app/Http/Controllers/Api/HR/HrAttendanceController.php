@@ -412,14 +412,42 @@ class HrAttendanceController extends Controller
     }
 
     /**
-     * Merge approved leave dates into an attendance collection for a given employee & month.
+     * Expand active short leaves (pending / manager_approved / approved) for an employee within a given Y-m month
+     * into a map of date => HrLeave (prioritizing approved > manager_approved > pending).
+     */
+    private function getShortLeaveDateMap(int $employeeId, string $month): array
+    {
+        $monthStart = Carbon::parse($month . '-01')->startOfDay();
+        $monthEnd   = $monthStart->copy()->endOfMonth()->endOfDay();
+
+        $shortLeaves = HrLeave::where('employee_id', $employeeId)
+            ->where('leave_type', 'short')
+            ->whereIn('status', ['approved', 'manager_approved', 'pending'])
+            ->whereDate('start_date', '>=', $monthStart->toDateString())
+            ->whereDate('start_date', '<=', $monthEnd->toDateString())
+            ->get();
+
+        $priority = ['pending' => 1, 'manager_approved' => 2, 'approved' => 3];
+        $dateMap = [];
+        foreach ($shortLeaves as $leave) {
+            $dateStr = $leave->start_date instanceof Carbon
+                ? $leave->start_date->format('Y-m-d')
+                : Carbon::parse($leave->start_date)->format('Y-m-d');
+            if (!isset($dateMap[$dateStr]) || ($priority[$leave->status] ?? 0) >= ($priority[$dateMap[$dateStr]->status] ?? 0)) {
+                $dateMap[$dateStr] = $leave;
+            }
+        }
+
+        return $dateMap;
+    }
+
+    /**
+     * Merge approved leave dates and short leave indicators into an attendance collection for a given employee & month.
      */
     private function mergeApprovedLeavesIntoHistory(int $employeeId, string $month, $attendances)
     {
-        $leaveDateMap = $this->getApprovedLeaveDateMap($employeeId, $month);
-        if (empty($leaveDateMap)) {
-            return $attendances;
-        }
+        $leaveDateMap      = $this->getApprovedLeaveDateMap($employeeId, $month);
+        $shortLeaveDateMap = $this->getShortLeaveDateMap($employeeId, $month);
 
         $byDate = [];
         $items = [];
@@ -429,6 +457,12 @@ class HrAttendanceController extends Controller
                 : Carbon::parse($att->date)->format('Y-m-d');
             $arr = $att->toArray();
             $arr['date'] = $dateStr;
+
+            $shortLeave = $shortLeaveDateMap[$dateStr] ?? null;
+            $arr['has_short_leave']    = $shortLeave !== null;
+            $arr['short_leave_status'] = $shortLeave?->status;
+            $arr['short_leave_hours']  = $shortLeave?->hours_count;
+
             if (isset($leaveDateMap[$dateStr]) && (empty($arr['clock_in_time']) || $arr['status'] === 'absent')) {
                 $lv = $leaveDateMap[$dateStr];
                 $arr['status'] = 'leave';
@@ -452,6 +486,9 @@ class HrAttendanceController extends Controller
                     'leave_type'         => $lv->leave_type,
                     'notes'              => ucfirst($lv->leave_type) . ' Leave' . ($lv->reason ? ': ' . $lv->reason : ''),
                     'is_approved_leave'  => true,
+                    'has_short_leave'    => false,
+                    'short_leave_status' => null,
+                    'short_leave_hours'  => null,
                 ];
             }
         }
@@ -738,15 +775,27 @@ class HrAttendanceController extends Controller
 
         $query = HrEmployee::with([
             'attendances' => fn($q) => $q->where('date', 'like', $month . '%'),
-            'leaves'      => fn($q) => $q->where('status', 'approved')
-                ->where('leave_type', '!=', 'short')
-                ->whereDate('start_date', '<=', $monthEnd->toDateString())
-                ->whereDate('end_date', '>=', $monthStart->toDateString()),
+            'leaves'      => fn($q) => $q->where(function ($sub) use ($monthStart, $monthEnd) {
+                $sub->where(function ($q1) use ($monthStart, $monthEnd) {
+                    $q1->where('status', 'approved')
+                       ->where('leave_type', '!=', 'short')
+                       ->whereDate('start_date', '<=', $monthEnd->toDateString())
+                       ->whereDate('end_date', '>=', $monthStart->toDateString());
+                })->orWhere(function ($q2) use ($monthStart, $monthEnd) {
+                    $q2->where('leave_type', 'short')
+                       ->whereIn('status', ['approved', 'manager_approved', 'pending'])
+                       ->whereDate('start_date', '>=', $monthStart->toDateString())
+                       ->whereDate('start_date', '<=', $monthEnd->toDateString());
+                });
+            }),
         ])->whereNotIn('status', ['resigned', 'terminated']);
 
         if ($deptId) $query->where('department_id', $deptId);
 
+        $priority = ['pending' => 1, 'manager_approved' => 2, 'approved' => 3];
         $map = [];
+        $shortLeavesMap = [];
+
         foreach ($query->get() as $emp) {
             $attMap = [];
             foreach ($emp->attendances as $att) {
@@ -756,7 +805,22 @@ class HrAttendanceController extends Controller
                 $attMap[$dateStr] = $att->status;
             }
 
+            $empShortLeaves = [];
             foreach ($emp->leaves as $leave) {
+                if ($leave->leave_type === 'short') {
+                    $dateStr = $leave->start_date instanceof Carbon
+                        ? $leave->start_date->format('Y-m-d')
+                        : Carbon::parse($leave->start_date)->format('Y-m-d');
+                    $existingPrio = isset($empShortLeaves[$dateStr]) ? ($priority[$empShortLeaves[$dateStr]['status']] ?? 0) : 0;
+                    if (($priority[$leave->status] ?? 0) >= $existingPrio) {
+                        $empShortLeaves[$dateStr] = [
+                            'status' => $leave->status,
+                            'hours'  => $leave->hours_count,
+                        ];
+                    }
+                    continue;
+                }
+
                 $start = Carbon::parse($leave->start_date)->startOfDay();
                 $end   = Carbon::parse($leave->end_date ?? $leave->start_date)->startOfDay();
                 if ($start->lt($monthStart)) $start = $monthStart->copy();
@@ -773,7 +837,12 @@ class HrAttendanceController extends Controller
             }
 
             $map[$emp->id] = $attMap;
+            if (!empty($empShortLeaves)) {
+                $shortLeavesMap[$emp->id] = $empShortLeaves;
+            }
         }
+
+        $map['_short_leaves'] = $shortLeavesMap;
 
         return response()->json($map);
     }

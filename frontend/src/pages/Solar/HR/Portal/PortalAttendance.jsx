@@ -22,6 +22,37 @@ const STATUS_CELL = {
   weekend:     { label: '—',   color: '#9ca3af', bg: 'var(--surface)', title: 'Weekend' },
 };
 
+const LateCornerBadge = ({ hasShortLeave, size = 12 }) => (
+  <span
+    style={{
+      position: 'absolute',
+      top: '-4px',
+      right: '-4px',
+      width: `${size}px`,
+      height: `${size}px`,
+      borderRadius: '50%',
+      background: hasShortLeave ? '#16a34a' : '#dc2626',
+      border: '1.5px solid #ffffff',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      boxShadow: '0 1px 2px rgba(0,0,0,0.25)',
+      pointerEvents: 'none',
+      zIndex: 1,
+    }}
+  >
+    {hasShortLeave ? (
+      <svg width={size - 4} height={size - 4} viewBox="0 0 12 12" fill="none">
+        <path d="M2 6.5L4.8 9.2L10 3.2" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ) : (
+      <svg width={size - 4} height={size - 4} viewBox="0 0 12 12" fill="none">
+        <path d="M3 3L9 9M9 3L3 9" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    )}
+  </span>
+);
+
 const isWeekend = (d) => { const day = new Date(d).getDay(); return day === 0 || day === 6; };
 const getDays = (year, month) => new Date(year, month + 1, 0).getDate();
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -1221,6 +1252,20 @@ const PortalAttendance = () => {
                     {v.title}
                   </div>
                 ))}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  <div style={{ position: 'relative', width: '18px', height: '18px', borderRadius: '3px', background: '#f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.55rem', color: '#fff', fontWeight: 700 }}>
+                    L
+                    <LateCornerBadge hasShortLeave={true} size={10} />
+                  </div>
+                  Late (Short Leave Applied)
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  <div style={{ position: 'relative', width: '18px', height: '18px', borderRadius: '3px', background: '#f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.55rem', color: '#fff', fontWeight: 700 }}>
+                    L
+                    <LateCornerBadge hasShortLeave={false} size={10} />
+                  </div>
+                  Late (No Short Leave)
+                </div>
               </div>
 
               {/* Calendar grid */}
@@ -1241,6 +1286,12 @@ const PortalAttendance = () => {
                     if (weekend) status = 'weekend';
                     const cell = STATUS_CELL[status];
                     const isToday = dateStr === todayStr;
+                    const hasShortLeave = status === 'late' && Boolean(rec?.has_short_leave);
+                    const cellTitle = status === 'late'
+                      ? (hasShortLeave
+                          ? `Late — Short Leave Applied (${String(rec?.short_leave_status || 'applied').replace('_', ' ')})`
+                          : 'Late — No Short Leave Applied')
+                      : cell?.title;
 
                     return (
                       <div key={d} style={{
@@ -1251,12 +1302,16 @@ const PortalAttendance = () => {
                       }}>
                         <div style={{ fontSize: '0.65rem', color: isToday ? 'var(--primary)' : 'var(--text-muted)', fontWeight: isToday ? 700 : 400, marginBottom: '0.15rem' }}>{d}</div>
                         {cell ? (
-                          <div title={cell.title} style={{
+                          <div title={cellTitle} style={{
+                            position: 'relative',
                             width: '24px', height: '24px', borderRadius: '4px',
                             background: cell.bg, color: cell.color,
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             fontSize: '0.55rem', fontWeight: 700, margin: '0 auto',
-                          }}>{cell.label}</div>
+                          }}>
+                            {cell.label}
+                            {status === 'late' && <LateCornerBadge hasShortLeave={hasShortLeave} size={12} />}
+                          </div>
                         ) : (
                           <div style={{ width: '24px', height: '24px', margin: '0 auto' }} />
                         )}
@@ -1332,7 +1387,17 @@ const PortalAttendance = () => {
                             {reg?.status === 'pending' ? 'Update Request' : 'Fill Time & Reason'}
                           </button>
                         )}
-                        <div title={s.title} style={{ padding: '0.2rem 0.6rem', borderRadius: '6px', background: s.bg, color: s.color, fontSize: '0.7rem', fontWeight: 700 }}>{s.label}</div>
+                        <div
+                          title={r.status === 'late'
+                            ? (r.has_short_leave
+                                ? `Late — Short Leave Applied (${String(r.short_leave_status || 'applied').replace('_', ' ')})`
+                                : 'Late — No Short Leave Applied')
+                            : s.title}
+                          style={{ position: 'relative', padding: '0.2rem 0.6rem', borderRadius: '6px', background: s.bg, color: s.color, fontSize: '0.7rem', fontWeight: 700 }}
+                        >
+                          {s.label}
+                          {r.status === 'late' && <LateCornerBadge hasShortLeave={Boolean(r.has_short_leave)} size={12} />}
+                        </div>
                       </div>
                     </div>
                   );

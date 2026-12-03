@@ -17,6 +17,37 @@ const STATUS_CELL = {
   holiday:     { label: 'PH',  color: '#fff',    bg: '#ec4899',           title: 'Holiday / Poya' },
 };
 
+const LateCornerBadge = ({ hasShortLeave, size = 13 }) => (
+  <span
+    style={{
+      position: 'absolute',
+      top: '-4px',
+      right: '-4px',
+      width: `${size}px`,
+      height: `${size}px`,
+      borderRadius: '50%',
+      background: hasShortLeave ? '#16a34a' : '#dc2626',
+      border: '1.5px solid #ffffff',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      boxShadow: '0 1px 2px rgba(0,0,0,0.25)',
+      pointerEvents: 'none',
+      zIndex: 1,
+    }}
+  >
+    {hasShortLeave ? (
+      <svg width={size - 5} height={size - 5} viewBox="0 0 12 12" fill="none">
+        <path d="M2 6.5L4.8 9.2L10 3.2" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ) : (
+      <svg width={size - 5} height={size - 5} viewBox="0 0 12 12" fill="none">
+        <path d="M3 3L9 9M9 3L3 9" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    )}
+  </span>
+);
+
 const isWeekend = (dateStr) => {
   const d = new Date(dateStr);
   return d.getDay() === 0 || d.getDay() === 6;
@@ -33,6 +64,7 @@ const AttendanceCalendar = () => {
   const [departments, setDepartments] = useState([]);
   const [deptFilter, setDeptFilter] = useState('');
   const [attendanceMap, setAttendanceMap] = useState({}); // { empId: { 'YYYY-MM-DD': status } }
+  const [shortLeaveMap, setShortLeaveMap] = useState({}); // { empId: { 'YYYY-MM-DD': { status, hours } } }
   const [loading, setLoading] = useState(true);
 
   const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
@@ -49,8 +81,11 @@ const AttendanceCalendar = () => {
 
       // Fetch attendance map for the whole month in one request!
       const mapRes = await api.get('/hr/attendance/calendar', { params: { month: monthStr, ...params } });
+      const rawMap = mapRes.data || {};
+      const { _short_leaves, ...attOnly } = rawMap;
       
-      setAttendanceMap(mapRes.data || {});
+      setAttendanceMap(attOnly);
+      setShortLeaveMap(_short_leaves || {});
     } catch {
       toast.error('Failed to load calendar data');
     } finally {
@@ -118,6 +153,20 @@ const AttendanceCalendar = () => {
           </div>
         ))}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <div style={{ position: 'relative', width: '20px', height: '20px', borderRadius: '4px', background: '#f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, color: '#fff' }}>
+            L
+            <LateCornerBadge hasShortLeave={true} size={11} />
+          </div>
+          Late (Short Leave Applied)
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <div style={{ position: 'relative', width: '20px', height: '20px', borderRadius: '4px', background: '#f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, color: '#fff' }}>
+            L
+            <LateCornerBadge hasShortLeave={false} size={11} />
+          </div>
+          Late (No Short Leave)
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
           <div style={{ width: '20px', height: '20px', borderRadius: '4px', background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, color: '#6b7280' }}>—</div>
           Weekend
         </div>
@@ -171,11 +220,19 @@ const AttendanceCalendar = () => {
                         status = 'absent';
                       }
                       const cell = STATUS_CELL[status] || { label: '', bg: 'transparent', color: 'transparent' };
+                      const shortLeaveInfo = status === 'late' ? shortLeaveMap[emp.id]?.[dateStr] : null;
+                      const hasShortLeave = Boolean(shortLeaveInfo);
+                      const cellTitle = status === 'late'
+                        ? (hasShortLeave
+                            ? `Late — Short Leave Applied (${String(shortLeaveInfo.status || 'applied').replace('_', ' ')})`
+                            : 'Late — No Short Leave Applied')
+                        : cell.title;
                       return (
                         <td key={d} style={{ padding: '0.3rem', textAlign: 'center', background: weekend ? 'rgba(107,114,128,0.05)' : 'transparent' }}>
                           {status && (
-                            <div title={cell.title} style={{ width: '26px', height: '26px', borderRadius: '4px', background: cell.bg, color: cell.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, margin: '0 auto' }}>
+                            <div title={cellTitle} style={{ position: 'relative', width: '26px', height: '26px', borderRadius: '4px', background: cell.bg, color: cell.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, margin: '0 auto' }}>
                               {cell.label}
+                              {status === 'late' && <LateCornerBadge hasShortLeave={hasShortLeave} size={13} />}
                             </div>
                           )}
                         </td>
