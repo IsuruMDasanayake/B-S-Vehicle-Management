@@ -388,7 +388,7 @@ class HrAttendanceController extends Controller
         $monthEnd   = $monthStart->copy()->endOfMonth()->endOfDay();
 
         $leaves = HrLeave::where('employee_id', $employeeId)
-            ->where('status', 'approved')
+            ->whereIn('status', ['approved', 'manager_approved'])
             ->where('leave_type', '!=', 'short')
             ->whereDate('start_date', '<=', $monthEnd->toDateString())
             ->whereDate('end_date', '>=', $monthStart->toDateString())
@@ -643,7 +643,7 @@ class HrAttendanceController extends Controller
         $query = HrEmployee::with(['department', 'designation'])
             ->with([
                 'attendances' => fn($q) => $q->where('date', $date)->with(['clockInLocation', 'regularization']),
-                'leaves'      => fn($q) => $q->where('status', 'approved')
+                'leaves'      => fn($q) => $q->whereIn('status', ['approved', 'manager_approved'])
                     ->where('leave_type', '!=', 'short')
                     ->whereDate('start_date', '<=', $date)
                     ->whereDate('end_date', '>=', $date),
@@ -777,7 +777,7 @@ class HrAttendanceController extends Controller
             'attendances' => fn($q) => $q->where('date', 'like', $month . '%'),
             'leaves'      => fn($q) => $q->where(function ($sub) use ($monthStart, $monthEnd) {
                 $sub->where(function ($q1) use ($monthStart, $monthEnd) {
-                    $q1->where('status', 'approved')
+                    $q1->whereIn('status', ['approved', 'manager_approved'])
                        ->where('leave_type', '!=', 'short')
                        ->whereDate('start_date', '<=', $monthEnd->toDateString())
                        ->whereDate('end_date', '>=', $monthStart->toDateString());
@@ -861,7 +861,7 @@ class HrAttendanceController extends Controller
         $query = HrEmployee::with([
             'department',
             'attendances' => fn($q) => $q->where('date', 'like', $month . '%'),
-            'leaves'      => fn($q) => $q->where('status', 'approved')
+            'leaves'      => fn($q) => $q->whereIn('status', ['approved', 'manager_approved'])
                 ->where('leave_type', '!=', 'short')
                 ->whereDate('start_date', '<=', $monthEnd->toDateString())
                 ->whereDate('end_date', '>=', $monthStart->toDateString()),
@@ -1202,10 +1202,8 @@ class HrAttendanceController extends Controller
         if ($status && $status !== 'all') {
             if ($status === 'pending') {
                 $query->where('status', 'pending');
-            } elseif ($status === 'manager_approved') {
-                $query->where('status', 'manager_approved');
-            } elseif ($status === 'approved') {
-                $query->where('status', 'approved');
+            } elseif ($status === 'approved' || $status === 'manager_approved') {
+                $query->whereIn('status', ['approved', 'manager_approved']);
             } elseif ($status === 'rejected') {
                 $query->whereIn('status', ['rejected', 'manager_rejected']);
             } else {
@@ -1219,14 +1217,13 @@ class HrAttendanceController extends Controller
         $baseCountQuery = HrAttendanceRegularization::query();
 
         $pendingCount     = (clone $baseCountQuery)->where('status', 'pending')->count();
-        $mgrApprovedCount = (clone $baseCountQuery)->where('status', 'manager_approved')->count();
-        $approvedCount    = (clone $baseCountQuery)->where('status', 'approved')->count();
+        $approvedCount    = (clone $baseCountQuery)->whereIn('status', ['approved', 'manager_approved'])->count();
         $rejectedCount    = (clone $baseCountQuery)->whereIn('status', ['rejected', 'manager_rejected'])->count();
         $totalCount       = (clone $baseCountQuery)->count();
 
         $counts = [
             'pending'          => $pendingCount,
-            'manager_approved' => $mgrApprovedCount,
+            'manager_approved' => 0,
             'approved'         => $approvedCount,
             'rejected'         => $rejectedCount,
             'total'            => $totalCount,
@@ -1235,7 +1232,7 @@ class HrAttendanceController extends Controller
         return response()->json([
             'data'                   => $records,
             'pending_count'          => $pendingCount,
-            'manager_approved_count' => $mgrApprovedCount,
+            'manager_approved_count' => 0,
             'approved_count'         => $approvedCount,
             'rejected_count'         => $rejectedCount,
             'counts'                 => $counts,
@@ -1243,18 +1240,17 @@ class HrAttendanceController extends Controller
     }
 
     /**
-     * Approve or reject clock-out adjustment:
-     * Stage 1: Line Manager / General Manager / Project Director (status: manager_approved / manager_rejected)
-     * Stage 2: HR Admin (status: approved / rejected)
+     * Approve or reject clock-out adjustment (Single-Stage: GM / Approval Manager only)
      */
     public function updateRegularization(Request $request, $id)
     {
         $user = $request->user();
-        $isHR = $user->hasRole('super_admin') || $user->hasRole('solar_hr_admin');
         $isMgr = self::isAdjustmentManager($user);
 
-        if (!$isHR && !$isMgr) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+        if (!$isMgr) {
+            return response()->json([
+                'message' => 'Unauthorized. GM / Approval Manager authorization is required.'
+            ], 403);
         }
 
         $this->ensureStatusColumnSupportsMissing();
@@ -1266,102 +1262,20 @@ class HrAttendanceController extends Controller
         ]);
 
         $notes = $validated['notes'] ?? $validated['admin_notes'] ?? null;
-        $status = $validated['status'];
+        $isApproved = in_array($validated['status'], ['approved', 'manager_approved'], true);
+        $finalStatus = $isApproved ? 'approved' : 'rejected';
 
         $reg = HrAttendanceRegularization::with(['attendance', 'employee.user', 'employee.manager'])->findOrFail($id);
         $att = $reg->attendance;
         $emp = $reg->employee;
 
-        // ── Stage 1: Line Manager / General Manager / Project Director Review ──
-        if (str_starts_with($status, 'manager_')) {
-            if (!self::isAdjustmentManager($user, $emp)) {
-                return response()->json([
-                    'message' => 'Unauthorized. Line Manager, General Manager, or Project Director approval required.'
-                ], 403);
-            }
-
-            if ($reg->status !== 'pending') {
-                return response()->json([
-                    'message' => 'This request is not pending manager review.'
-                ], 422);
-            }
-
-            $reg->update([
-                'status'              => $status,
-                'manager_approved_by' => $user->id,
-                'manager_approved_at' => Carbon::now(),
-                'manager_notes'       => $notes,
-            ]);
-
-            try {
-                $dateStr = Carbon::parse($att->date)->format('d M');
-                if ($status === 'manager_approved') {
-                    // Notify HR Admins that manager approved and awaiting HR final sign-off
-                    $hrAdmins = User::where(function($q) {
-                        $q->whereIn('role', ['super_admin', 'solar_hr_admin'])
-                          ->orWhereHas('roles', fn($r) => $r->whereIn('name', ['super_admin', 'solar_hr_admin']));
-                    })->where('id', '!=', $user->id)->get();
-
-                    Notification::send($hrAdmins, new HrNotification([
-                        'division'   => 'hr',
-                        'category'   => 'attendance',
-                        'severity'   => 'info',
-                        'title'      => 'Adjustment Approved by Manager',
-                        'message'    => "Manager approved clock-out adjustment for {$emp?->full_name} ({$dateStr}). Awaiting HR final approval.",
-                        'link'       => '/solar/hr/admin/attendance',
-                        'source_id'  => $reg->id,
-                    ]));
-
-                    // Notify employee
-                    if ($emp?->user) {
-                        $emp->user->notify(new HrNotification([
-                            'division'   => 'hr',
-                            'category'   => 'attendance',
-                            'severity'   => 'info',
-                            'title'      => 'Missing Attendance Manager-Approved',
-                            'message'    => "Your clock-out adjustment for {$dateStr} was approved by Manager and forwarded to HR for final sign-off.",
-                            'link'       => '/solar/hr/portal/home',
-                            'source_id'  => $reg->id,
-                        ]));
-                    }
-                } else {
-                    // Manager rejected
-                    if ($emp?->user) {
-                        $emp->user->notify(new HrNotification([
-                            'division'   => 'hr',
-                            'category'   => 'attendance',
-                            'severity'   => 'danger',
-                            'title'      => 'Missing Attendance Request Rejected',
-                            'message'    => "Your clock-out adjustment request for {$dateStr} was rejected by Manager." . ($notes ? " Note: {$notes}" : ''),
-                            'link'       => '/solar/hr/portal/home',
-                            'source_id'  => $reg->id,
-                        ]));
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::error('Regularization manager notification error: ' . $e->getMessage());
-            }
-
+        if (!in_array($reg->status, ['pending', 'manager_approved'], true)) {
             return response()->json([
-                'message' => $status === 'manager_approved' 
-                    ? 'Adjustment approved by Manager and forwarded to HR.'
-                    : 'Adjustment rejected by Manager.',
-                'data'    => $reg->load(['attendance', 'reviewer', 'managerReviewer']),
-            ]);
-        }
-
-        // ── Stage 2: HR Final Approval (approved / rejected) ──
-        if (!$isHR) {
-            return response()->json(['message' => 'Unauthorized for HR finalization.'], 403);
-        }
-
-        if ($reg->status !== 'manager_approved') {
-            return response()->json([
-                'message' => 'Line Manager / General Manager / Project Director approval is required before HR can finalize this request.',
+                'message' => 'This request has already been finalized.'
             ], 422);
         }
 
-        if ($status === 'approved') {
+        if ($isApproved) {
             $newClockOut = Carbon::parse($reg->requested_clock_out_time);
             $clockIn = Carbon::parse($att->clock_in_time);
             $hoursWorked = round($clockIn->diffInMinutes($newClockOut) / 60, 2);
@@ -1381,39 +1295,60 @@ class HrAttendanceController extends Controller
                 'is_manual_override' => true,
                 'is_auto_clock_out'  => false,
                 'approved_by'        => $user->id,
-                'notes'              => 'Regularized by HR: ' . $reg->reason,
+                'notes'              => 'Regularized by Manager: ' . $reg->reason,
             ]);
         }
 
         $reg->update([
-            'status'      => $status,
-            'reviewed_by' => $user->id,
-            'admin_notes' => $notes,
+            'status'              => $finalStatus,
+            'manager_approved_by' => $user->id,
+            'manager_approved_at' => Carbon::now(),
+            'manager_notes'       => $notes,
+            'reviewed_by'         => $user->id,
         ]);
 
-        // Notify employee of final outcome
+        // Notify employee & inform HR Admins (FYI)
         try {
+            $dateStr = Carbon::parse($att->date)->format('d M');
+
             if ($emp?->user) {
-                $dateStr = Carbon::parse($att->date)->format('d M');
-                $isApp = $status === 'approved';
                 $emp->user->notify(new HrNotification([
                     'division'   => 'hr',
                     'category'   => 'attendance',
-                    'severity'   => $isApp ? 'success' : 'danger',
-                    'title'      => $isApp ? 'Missing Attendance Officially Approved' : 'Missing Attendance Request Rejected',
-                    'message'    => $isApp 
-                        ? "HR officially approved your clock-out time for {$dateStr}."
-                        : "HR rejected your clock-out time request for {$dateStr}." . ($notes ? " Note: {$notes}" : ''),
+                    'severity'   => $isApproved ? 'success' : 'danger',
+                    'title'      => $isApproved ? 'Clock-Out Adjustment Approved' : 'Clock-Out Adjustment Rejected',
+                    'message'    => $isApproved
+                        ? "Your clock-out time adjustment for {$dateStr} has been approved by {$user->name}."
+                        : "Your clock-out time adjustment for {$dateStr} was rejected by {$user->name}." . ($notes ? " Note: {$notes}" : ''),
                     'link'       => '/solar/hr/portal/home',
                     'source_id'  => $reg->id,
                 ]));
             }
+
+            $hrAdmins = User::where(function($q) {
+                $q->whereIn('role', ['super_admin', 'solar_hr_admin'])
+                  ->orWhereHas('roles', fn($r) => $r->whereIn('name', ['super_admin', 'solar_hr_admin']));
+            })->where('id', '!=', $user->id)->get();
+
+            if ($hrAdmins->isNotEmpty()) {
+                Notification::send($hrAdmins, new HrNotification([
+                    'division'   => 'hr',
+                    'category'   => 'attendance',
+                    'severity'   => $isApproved ? 'success' : 'danger',
+                    'title'      => $isApproved ? 'Clock-Out Adjustment Approved' : 'Clock-Out Adjustment Rejected',
+                    'message'    => "{$user->name} " . ($isApproved ? 'approved' : 'rejected') . " clock-out adjustment for {$emp?->full_name} ({$dateStr}).",
+                    'link'       => '/solar/hr/admin/attendance',
+                    'source_id'  => $reg->id,
+                ]));
+            }
         } catch (\Throwable $e) {
-            Log::error('Regularization employee notification error: ' . $e->getMessage());
+            Log::error('Regularization notification error: ' . $e->getMessage());
         }
 
         return response()->json([
-            'message' => "Request has been finalized as {$status} by HR.",
+            'message' => $isApproved
+                ? 'Clock-out adjustment approved and attendance updated.'
+                : 'Clock-out adjustment rejected.',
             'data'    => $reg->load(['attendance', 'reviewer', 'managerReviewer']),
         ]);
     }
@@ -1624,6 +1559,8 @@ class HrAttendanceController extends Controller
         if ($status && $status !== 'all') {
             if ($status === 'rejected') {
                 $query->whereIn('status', ['rejected', 'manager_rejected']);
+            } elseif ($status === 'approved' || $status === 'manager_approved') {
+                $query->whereIn('status', ['approved', 'manager_approved']);
             } else {
                 $query->where('status', $status);
             }
@@ -1649,15 +1586,14 @@ class HrAttendanceController extends Controller
             $baseCountQuery->where('employee_id', $myEmp->id);
         }
 
-        $pendingCount     = (clone $baseCountQuery)->where('status', 'pending')->count();
-        $mgrApprovedCount = (clone $baseCountQuery)->where('status', 'manager_approved')->count();
-        $approvedCount    = (clone $baseCountQuery)->where('status', 'approved')->count();
-        $rejectedCount    = (clone $baseCountQuery)->whereIn('status', ['rejected', 'manager_rejected'])->count();
-        $totalCount       = (clone $baseCountQuery)->count();
+        $pendingCount  = (clone $baseCountQuery)->where('status', 'pending')->count();
+        $approvedCount = (clone $baseCountQuery)->whereIn('status', ['approved', 'manager_approved'])->count();
+        $rejectedCount = (clone $baseCountQuery)->whereIn('status', ['rejected', 'manager_rejected'])->count();
+        $totalCount    = (clone $baseCountQuery)->count();
 
         $counts = [
             'pending'          => $pendingCount,
-            'manager_approved' => $mgrApprovedCount,
+            'manager_approved' => 0,
             'approved'         => $approvedCount,
             'rejected'         => $rejectedCount,
             'total'            => $totalCount,
@@ -1666,7 +1602,7 @@ class HrAttendanceController extends Controller
         return response()->json([
             'data'                   => $records,
             'pending_count'          => $pendingCount,
-            'manager_approved_count' => $mgrApprovedCount,
+            'manager_approved_count' => 0,
             'approved_count'         => $approvedCount,
             'rejected_count'         => $rejectedCount,
             'counts'                 => $counts,
@@ -1674,103 +1610,37 @@ class HrAttendanceController extends Controller
     }
 
     /**
-     * Review remote attendance request (Stage 1: Manager; Stage 2: HR)
+     * Review remote attendance request (Single-Stage: GM / Approval Manager only)
      */
     public function reviewRemoteAttendanceRequest(Request $request, $id)
     {
         $user = $request->user();
-        $isHR = $user->hasRole('super_admin') || $user->hasRole('solar_hr_admin');
         $isMgr = HrSettingController::isApprovalManager($user);
 
-        if (!$isHR && !$isMgr) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+        if (!$isMgr) {
+            return response()->json(['message' => 'Unauthorized. GM / Approval Manager privileges required.'], 403);
         }
 
         $validated = $request->validate([
-            'status' => 'required|in:manager_approved,manager_rejected,approved,rejected',
-            'notes'  => 'nullable|string|max:500',
+            'status'        => 'required|in:manager_approved,manager_rejected,approved,rejected',
+            'notes'         => 'nullable|string|max:500',
+            'manager_notes' => 'nullable|string|max:500',
+            'hr_notes'      => 'nullable|string|max:500',
         ]);
 
-        $status = $validated['status'];
-        $notes = $validated['notes'] ?? null;
+        $isApproved  = in_array($validated['status'], ['approved', 'manager_approved'], true);
+        $finalStatus = $isApproved ? 'approved' : 'rejected';
+        $notes = $validated['notes'] ?? $validated['manager_notes'] ?? $validated['hr_notes'] ?? null;
 
         $remoteReq = HrRemoteAttendanceRequest::with(['employee.user', 'attendance'])->findOrFail($id);
         $emp = $remoteReq->employee;
 
-        // Stage 1: Manager Review (manager_approved, manager_rejected)
-        if (str_starts_with($status, 'manager_')) {
-            if (!$isMgr) {
-                return response()->json(['message' => 'Unauthorized. Approval Manager privileges required.'], 403);
-            }
-
-            if ($remoteReq->status !== 'pending') {
-                return response()->json(['message' => 'This request is not pending manager review.'], 422);
-            }
-
-            $remoteReq->update([
-                'status'              => $status,
-                'manager_approved_by' => $user->id,
-                'manager_approved_at' => Carbon::now(),
-                'manager_notes'       => $notes,
-            ]);
-
-            // Notify HR or Employee
-            try {
-                $actionLabel = $remoteReq->request_type === 'clock_in' ? 'Clock-In' : 'Clock-Out';
-                $dateStr = Carbon::parse($remoteReq->date)->format('d M');
-
-                if ($status === 'manager_approved') {
-                    $hrAdmins = User::where(function($q) {
-                        $q->whereIn('role', ['super_admin', 'solar_hr_admin'])
-                          ->orWhereHas('roles', fn($r) => $r->whereIn('name', ['super_admin', 'solar_hr_admin']));
-                    })->get();
-
-                    Notification::send($hrAdmins, new HrNotification([
-                        'division'   => 'hr',
-                        'category'   => 'attendance',
-                        'severity'   => 'info',
-                        'title'      => "Remote {$actionLabel} Manager-Approved",
-                        'message'    => "{$emp->full_name}'s remote {$actionLabel} for {$dateStr} at {$remoteReq->location_name} was approved by {$user->name}. Awaiting HR finalization.",
-                        'link'       => '/solar/hr/admin/attendance',
-                        'source_id'  => $remoteReq->id,
-                    ]));
-                } else {
-                    if ($emp?->user) {
-                        $emp->user->notify(new HrNotification([
-                            'division'   => 'hr',
-                            'category'   => 'attendance',
-                            'severity'   => 'danger',
-                            'title'      => "Remote {$actionLabel} Rejected",
-                            'message'    => "Your remote {$actionLabel} for {$dateStr} was rejected by Manager." . ($notes ? " Note: {$notes}" : ''),
-                            'link'       => '/solar/hr/portal/attendance',
-                            'source_id'  => $remoteReq->id,
-                        ]));
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::error('Remote attendance manager review notification error: ' . $e->getMessage());
-            }
-
-            return response()->json([
-                'message' => $status === 'manager_approved' 
-                    ? 'Remote attendance approved and forwarded to HR for finalization.'
-                    : 'Remote attendance rejected by manager.',
-                'data'    => $remoteReq->fresh(['managerReviewer', 'hrReviewer', 'employee']),
-            ]);
+        if (!in_array($remoteReq->status, ['pending', 'manager_approved'], true)) {
+            return response()->json(['message' => 'This request has already been finalized.'], 422);
         }
 
-        // Stage 2: HR Final Review (approved, rejected)
-        if (!$isHR) {
-            return response()->json(['message' => 'Unauthorized for HR finalization.'], 403);
-        }
-
-        // Allow super admin to approve directly; HR Admin requires manager_approved
-        if ($remoteReq->status !== 'manager_approved' && !$user->hasRole('super_admin')) {
-            return response()->json(['message' => 'Manager approval is required before HR finalization.'], 422);
-        }
-
-        if ($status === 'approved') {
-            // Officially write/update shift into hr_attendances table
+        if ($isApproved) {
+            // Officially write/update shift into hr_attendances table immediately
             $att = HrAttendance::firstOrNew([
                 'employee_id' => $remoteReq->employee_id,
                 'date'        => $remoteReq->date,
@@ -1819,37 +1689,55 @@ class HrAttendanceController extends Controller
         }
 
         $remoteReq->update([
-            'status'         => $status,
-            'hr_approved_by' => $user->id,
-            'hr_approved_at' => Carbon::now(),
-            'hr_notes'       => $notes,
+            'status'              => $finalStatus,
+            'manager_approved_by' => $user->id,
+            'manager_approved_at' => Carbon::now(),
+            'manager_notes'       => $notes,
         ]);
 
-        // Notify employee of final outcome
+        // Notify employee & inform HR Admins (FYI)
         try {
-            if ($emp?->user) {
-                $actionLabel = $remoteReq->request_type === 'clock_in' ? 'Clock-In' : 'Clock-Out';
-                $dateStr = Carbon::parse($remoteReq->date)->format('d M');
-                $isApp = $status === 'approved';
+            $actionLabel = $remoteReq->request_type === 'clock_in' ? 'Clock-In' : 'Clock-Out';
+            $dateStr = Carbon::parse($remoteReq->date)->format('d M');
 
+            if ($emp?->user) {
                 $emp->user->notify(new HrNotification([
                     'division'   => 'hr',
                     'category'   => 'attendance',
-                    'severity'   => $isApp ? 'success' : 'danger',
-                    'title'      => $isApp ? "Remote {$actionLabel} Officially Approved" : "Remote {$actionLabel} Rejected by HR",
-                    'message'    => $isApp 
-                        ? "HR officially approved your remote {$actionLabel} for {$dateStr}."
-                        : "HR rejected your remote {$actionLabel} for {$dateStr}." . ($notes ? " Note: {$notes}" : ''),
+                    'severity'   => $isApproved ? 'success' : 'danger',
+                    'title'      => $isApproved ? "Remote {$actionLabel} Approved" : "Remote {$actionLabel} Rejected",
+                    'message'    => $isApproved
+                        ? "Your remote {$actionLabel} for {$dateStr} was approved by {$user->name} and recorded."
+                        : "Your remote {$actionLabel} for {$dateStr} was rejected by {$user->name}." . ($notes ? " Note: {$notes}" : ''),
                     'link'       => '/solar/hr/portal/attendance',
                     'source_id'  => $remoteReq->id,
                 ]));
             }
+
+            $hrAdmins = User::where(function($q) {
+                $q->whereIn('role', ['super_admin', 'solar_hr_admin'])
+                  ->orWhereHas('roles', fn($r) => $r->whereIn('name', ['super_admin', 'solar_hr_admin']));
+            })->where('id', '!=', $user->id)->get();
+
+            if ($hrAdmins->isNotEmpty()) {
+                Notification::send($hrAdmins, new HrNotification([
+                    'division'   => 'hr',
+                    'category'   => 'attendance',
+                    'severity'   => $isApproved ? 'success' : 'danger',
+                    'title'      => $isApproved ? "Remote {$actionLabel} Approved" : "Remote {$actionLabel} Rejected",
+                    'message'    => "{$user->name} " . ($isApproved ? 'approved' : 'rejected') . " {$emp?->full_name}'s remote {$actionLabel} for {$dateStr} at {$remoteReq->location_name}.",
+                    'link'       => '/solar/hr/admin/attendance',
+                    'source_id'  => $remoteReq->id,
+                ]));
+            }
         } catch (\Throwable $e) {
-            Log::error('Remote attendance employee notification error: ' . $e->getMessage());
+            Log::error('Remote attendance notification error: ' . $e->getMessage());
         }
 
         return response()->json([
-            'message' => "Remote attendance request finalized as {$status} by HR.",
+            'message' => $isApproved
+                ? 'Remote attendance approved and recorded into attendance.'
+                : 'Remote attendance request rejected.',
             'data'    => $remoteReq->fresh(['attendance', 'managerReviewer', 'hrReviewer', 'employee']),
         ]);
     }

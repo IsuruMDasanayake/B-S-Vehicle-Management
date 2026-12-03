@@ -285,7 +285,7 @@ const PortalHome = () => {
         reason: regForm.reason,
       });
 
-      toast.success('Time adjustment request submitted for Manager & HR approval.');
+      toast.success('Time adjustment request submitted for GM / Manager approval.');
       setRegModalOpen(false);
       await fetchData();
     } catch (err) {
@@ -943,10 +943,10 @@ const PortalHome = () => {
               ) : hasRemoteClockIn ? (
                 <span style={{
                   padding: '0.2rem 0.7rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700,
-                  background: todayRemote.clock_in.status === 'manager_approved' ? '#e0f2fe' : '#fef3c7',
-                  color: todayRemote.clock_in.status === 'manager_approved' ? '#0369a1' : '#b45309',
+                  background: todayRemote.clock_in.status === 'manager_approved' ? '#dcfce7' : '#fef3c7',
+                  color: todayRemote.clock_in.status === 'manager_approved' ? '#15803d' : '#b45309',
                 }}>
-                  {todayRemote.clock_in.status === 'manager_approved' ? 'Remote In (Mgr Approved)' : 'Remote In (Pending Review)'}
+                  {todayRemote.clock_in.status === 'manager_approved' ? 'Remote In (Approved)' : 'Remote In (Pending GM)'}
                 </span>
               ) : null}
             </div>
@@ -1075,17 +1075,17 @@ const PortalHome = () => {
                     <div style={{
                       padding: '0.75rem 0.9rem',
                       borderRadius: '10px',
-                      background: 'rgba(2,132,199,0.08)',
-                      border: '1px solid rgba(2,132,199,0.28)',
+                      background: 'rgba(34,197,94,0.08)',
+                      border: '1px solid rgba(34,197,94,0.28)',
                       marginBottom: '0.5rem',
                       fontSize: '0.8rem',
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: '#0369a1' }}>
-                          <CheckCircle2 size={15} /> Manager Approved Remote In
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: '#15803d' }}>
+                          <CheckCircle2 size={15} /> Remote Clock-In Approved
                         </div>
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: '#e0f2fe', color: '#0369a1' }}>
-                          Awaiting HR Final Sign-off
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: '#dcfce7', color: '#15803d' }}>
+                          Approved
                         </span>
                       </div>
                       <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>
@@ -1188,16 +1188,16 @@ const PortalHome = () => {
                     <div style={{
                       padding: '0.75rem 0.9rem',
                       borderRadius: '10px',
-                      background: 'rgba(2,132,199,0.08)',
-                      border: '1px solid rgba(2,132,199,0.28)',
+                      background: 'rgba(34,197,94,0.08)',
+                      border: '1px solid rgba(34,197,94,0.28)',
                       fontSize: '0.8rem',
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: '#0369a1' }}>
-                          <CheckCircle2 size={15} /> Manager Approved Remote Out
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: '#15803d' }}>
+                          <CheckCircle2 size={15} /> Remote Clock-Out Approved
                         </div>
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: '#e0f2fe', color: '#0369a1' }}>
-                          Awaiting HR Final Sign-off
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: '#dcfce7', color: '#15803d' }}>
+                          Approved
                         </span>
                       </div>
                       <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>

@@ -426,7 +426,7 @@ class HrAttendanceLeaveReportService
         $empQuery = HrEmployee::with([
             'department',
             'attendances' => fn($q) => $q->whereBetween('date', [$start->toDateString(), $end->toDateString()]),
-            'leaves'      => fn($q) => $q->where('status', 'approved')
+            'leaves'      => fn($q) => $q->whereIn('status', ['approved', 'manager_approved'])
                 ->whereDate('start_date', '<=', $end->toDateString())
                 ->whereDate('end_date', '>=', $start->toDateString()),
         ])->whereNotIn('status', ['resigned', 'terminated'])->orderBy('full_name');
@@ -569,7 +569,7 @@ class HrAttendanceLeaveReportService
             'total'            => $leaveModels->count(),
             'pending'          => $leaveModels->where('status', 'pending')->count(),
             'manager_approved' => $leaveModels->filter(fn($l) => in_array($l->status, ['manager_approved', 'approved'], true) || !empty($l->manager_approved_at))->where('status', '!=', 'manager_rejected')->count(),
-            'approved'         => $leaveModels->where('status', 'approved')->count(),
+            'approved'         => $leaveModels->whereIn('status', ['approved', 'manager_approved'])->count(),
             'rejected'         => $leaveModels->whereIn('status', ['rejected', 'manager_rejected'])->count(),
         ];
 
@@ -845,7 +845,7 @@ class HrAttendanceLeaveReportService
 
         // 2. Fetch all approved leaves covering this month
         $leaves = HrLeave::where('employee_id', $employeeId)
-            ->where('status', 'approved')
+            ->whereIn('status', ['approved', 'manager_approved'])
             ->whereDate('start_date', '<=', $endOfMonth->toDateString())
             ->whereDate('end_date', '>=', $startOfMonth->toDateString())
             ->get();

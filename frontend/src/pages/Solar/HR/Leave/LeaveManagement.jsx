@@ -11,10 +11,10 @@ import { isLeaveApprovalManager } from '../../../../utils/hrRoles';
 /* ─── constants ──────────────────────────────────────────────────────────── */
 const STATUS_STYLE = {
   pending:          { color: '#f59e0b', bg: 'rgba(245,158,11,0.1)',  label: 'Pending' },
-  manager_approved: { color: '#0ea5e9', bg: 'rgba(14,165,233,0.1)',  label: 'Mgr Approved' },
-  manager_rejected: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',  label: 'Mgr Rejected' },
-  approved:         { color: '#22c55e', bg: 'rgba(34,197,94,0.1)',   label: 'HR Approved' },
-  rejected:         { color: '#ef4444', bg: 'rgba(239,68,68,0.1)',   label: 'HR Rejected' },
+  manager_approved: { color: '#22c55e', bg: 'rgba(34,197,94,0.1)',   label: 'Approved' },
+  manager_rejected: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',  label: 'Rejected' },
+  approved:         { color: '#22c55e', bg: 'rgba(34,197,94,0.1)',   label: 'Approved' },
+  rejected:         { color: '#ef4444', bg: 'rgba(239,68,68,0.1)',   label: 'Rejected' },
   cancelled:        { color: '#9ca3af', bg: 'rgba(156,163,175,0.1)', label: 'Cancelled' },
 };
 
@@ -157,10 +157,10 @@ export default function LeaveManagement() {
   };
 
   const formatActionName = (status) => ({
-    manager_approved: 'Manager Approve',
-    manager_rejected: 'Manager Reject',
-    approved: 'HR Approve',
-    rejected: 'HR Reject',
+    manager_approved: 'Approve',
+    manager_rejected: 'Reject',
+    approved: 'Approve',
+    rejected: 'Reject',
   }[status] || status);
 
   const fmtDate = (d) => d ? d.split('T')[0] : '-';
@@ -190,14 +190,7 @@ export default function LeaveManagement() {
       {/* ── Stat Cards ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         <StatCard icon={Clock} label="Pending" value={statsLoading ? '…' : stats?.pending ?? 0} color="#f59e0b" />
-        <StatCard
-          icon={TrendingUp}
-          label="Mgr Approved"
-          value={statsLoading ? '…' : stats?.manager_approved ?? 0}
-          color="#0ea5e9"
-          sub={!statsLoading && stats?.awaiting_hr > 0 ? `${stats.awaiting_hr} awaiting HR` : null}
-        />
-        <StatCard icon={CheckCircle} label="HR Approved" value={statsLoading ? '…' : stats?.approved ?? 0} color="#22c55e" />
+        <StatCard icon={CheckCircle} label="Approved" value={statsLoading ? '…' : stats?.approved ?? 0} color="#22c55e" />
         <StatCard icon={XCircle} label="Rejected" value={statsLoading ? '…' : stats?.rejected ?? 0} color="#ef4444" />
         <StatCard icon={Calendar} label="This Month" value={statsLoading ? '…' : stats?.total_this_month ?? 0} color="#8b5cf6" />
       </div>
@@ -244,10 +237,8 @@ export default function LeaveManagement() {
                 <select className="form-control" value={filters.status} onChange={e => { setFilters(f => ({ ...f, status: e.target.value })); setPage(1); }}>
                   <option value="">All Statuses</option>
                   <option value="pending">Pending</option>
-                  <option value="manager_approved">Manager Approved</option>
-                  <option value="approved">HR Approved</option>
-                  <option value="manager_rejected">Manager Rejected</option>
-                  <option value="rejected">HR Rejected</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
                   <option value="cancelled">Cancelled</option>
                 </select>
               </div>
@@ -325,20 +316,14 @@ export default function LeaveManagement() {
                           <Badge status={l.status} />
                         </td>
                         <td style={{ padding: '0.85rem 1rem' }}>
-                          {/* Visual approval pipeline */}
+                          {/* Visual approval pipeline (Single-stage GM Approval) */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.65rem', color: 'var(--text-muted)' }}>
                             <span style={{ padding: '0.15rem 0.4rem', borderRadius: '4px', background: 'rgba(245,158,11,0.1)', color: '#f59e0b', fontWeight: 600 }}>Employee</span>
                             <span>→</span>
                             <span style={{ padding: '0.15rem 0.4rem', borderRadius: '4px', fontWeight: 600,
-                              background: l.status === 'manager_approved' ? 'rgba(14,165,233,0.12)' : l.status === 'manager_rejected' ? 'rgba(239,68,68,0.1)' : l.status === 'approved' ? 'rgba(34,197,94,0.1)' : 'rgba(255,255,255,0.06)',
-                              color: l.status === 'manager_approved' ? '#0ea5e9' : l.status === 'manager_rejected' ? '#ef4444' : l.status === 'approved' ? '#22c55e' : 'var(--text-muted)' }}>
-                              Manager
-                            </span>
-                            <span>→</span>
-                            <span style={{ padding: '0.15rem 0.4rem', borderRadius: '4px', fontWeight: 600,
-                              background: l.status === 'approved' ? 'rgba(34,197,94,0.1)' : l.status === 'rejected' ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.06)',
-                              color: l.status === 'approved' ? '#22c55e' : l.status === 'rejected' ? '#ef4444' : 'var(--text-muted)' }}>
-                              HR
+                              background: (l.status === 'approved' || l.status === 'manager_approved') ? 'rgba(34,197,94,0.1)' : (l.status === 'rejected' || l.status === 'manager_rejected') ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.06)',
+                              color: (l.status === 'approved' || l.status === 'manager_approved') ? '#22c55e' : (l.status === 'rejected' || l.status === 'manager_rejected') ? '#ef4444' : 'var(--text-muted)' }}>
+                              GM / Manager
                             </span>
                           </div>
                         </td>
@@ -350,24 +335,12 @@ export default function LeaveManagement() {
                             </button>
                             {isManager && l.status === 'pending' && (
                               <>
-                                <button onClick={() => confirmAction(l, 'manager_approved')} className="btn btn-ghost"
-                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#0ea5e9' }} title="Manager Approve">
-                                  <CheckCircle size={14} />
-                                </button>
-                                <button onClick={() => confirmAction(l, 'manager_rejected')} className="btn btn-ghost"
-                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#ef4444' }} title="Manager Reject">
-                                  <XCircle size={14} />
-                                </button>
-                              </>
-                            )}
-                            {isHR && l.status === 'manager_approved' && (
-                              <>
                                 <button onClick={() => confirmAction(l, 'approved')} className="btn btn-ghost"
-                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#22c55e' }} title="HR Approve (Finalize)">
+                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#22c55e' }} title="Approve Leave">
                                   <CheckCircle size={14} />
                                 </button>
                                 <button onClick={() => confirmAction(l, 'rejected')} className="btn btn-ghost"
-                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#ef4444' }} title="HR Reject (Finalize)">
+                                  style={{ padding: '0.3rem 0.5rem', border: '1px solid var(--surface-2)', color: '#ef4444' }} title="Reject Leave">
                                   <XCircle size={14} />
                                 </button>
                               </>
@@ -551,13 +524,7 @@ export default function LeaveManagement() {
               <button className="btn btn-ghost" style={{ border: '1px solid var(--surface-2)' }} onClick={() => setDetailOpen(false)}>Close</button>
               {isManager && selectedLeave.status === 'pending' && (
                 <>
-                  <button className="btn btn-ghost" style={{ color: '#0ea5e9', border: '1px solid var(--surface-2)' }} onClick={() => { setDetailOpen(false); confirmAction(selectedLeave, 'manager_approved'); }}>Mgr Approve</button>
-                  <button className="btn btn-ghost" style={{ color: '#ef4444', border: '1px solid var(--surface-2)' }} onClick={() => { setDetailOpen(false); confirmAction(selectedLeave, 'manager_rejected'); }}>Mgr Reject</button>
-                </>
-              )}
-              {isHR && selectedLeave.status === 'manager_approved' && (
-                <>
-                  <button className="btn btn-primary" style={{ background: '#22c55e', borderColor: '#22c55e' }} onClick={() => { setDetailOpen(false); confirmAction(selectedLeave, 'approved'); }}>HR Approve</button>
+                  <button className="btn btn-primary" style={{ background: '#22c55e', borderColor: '#22c55e' }} onClick={() => { setDetailOpen(false); confirmAction(selectedLeave, 'approved'); }}>Approve</button>
                   <button className="btn btn-ghost" style={{ color: '#ef4444', border: '1px solid var(--surface-2)' }} onClick={() => { setDetailOpen(false); confirmAction(selectedLeave, 'rejected'); }}>Reject</button>
                 </>
               )}

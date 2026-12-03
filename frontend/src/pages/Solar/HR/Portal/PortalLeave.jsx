@@ -11,8 +11,8 @@ import { isLeaveApprovalManager } from '../../../../utils/hrRoles';
 
 const STATUS_STYLE = {
   pending:          { color: '#f59e0b', bg: 'rgba(245,158,11,0.1)',  label: 'Pending' },
-  manager_approved: { color: '#0ea5e9', bg: 'rgba(14,165,233,0.1)',  label: 'Mgr Approved' },
-  manager_rejected: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)', label: 'Mgr Rejected' },
+  manager_approved: { color: '#22c55e', bg: 'rgba(34,197,94,0.1)',   label: 'Approved' },
+  manager_rejected: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',  label: 'Rejected' },
   approved:         { color: '#22c55e', bg: 'rgba(34,197,94,0.1)',   label: 'Approved' },
   rejected:         { color: '#ef4444', bg: 'rgba(239,68,68,0.1)',   label: 'Rejected' },
   cancelled:        { color: '#9ca3af', bg: 'rgba(156,163,175,0.1)', label: 'Cancelled' },
@@ -101,7 +101,7 @@ const PortalLeave = () => {
   // ── Manager Team Approvals State ──
   const [teamRequests, setTeamRequests] = useState([]);
   const [teamLoading, setTeamLoading] = useState(false);
-  const [teamFilter, setTeamFilter] = useState('pending'); // 'pending' | 'manager_approved' | 'all'
+  const [teamFilter, setTeamFilter] = useState('pending'); // 'pending' | 'approved' | 'all'
   const [pendingCount, setPendingCount] = useState(0);
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -252,7 +252,7 @@ const PortalLeave = () => {
         payload.notes = managerNote.trim();
       }
       await api.patch(`/hr/leaves/${leaveId}/status`, payload);
-      const actionName = status === 'manager_approved' ? 'Manager Approved' : 'Manager Rejected';
+      const actionName = status === 'approved' ? 'Approved' : 'Rejected';
       toast.success(`Leave request ${actionName} successfully!`);
       setDetailModalOpen(false);
       setSelectedDetail(null);
@@ -477,9 +477,9 @@ const PortalLeave = () => {
           {/* Filter Chips */}
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
             {[
-              { key: 'pending',          label: `Pending (${pendingCount})` },
-              { key: 'manager_approved', label: 'Mgr Approved' },
-              { key: 'all',              label: 'All Requests' },
+              { key: 'pending',  label: `Pending (${pendingCount})` },
+              { key: 'approved', label: 'Approved' },
+              { key: 'all',      label: 'All Requests' },
             ].map(f => (
               <button
                 key={f.key}
@@ -834,9 +834,9 @@ const PortalLeave = () => {
                     type="button"
                     className="btn btn-ghost"
                     style={{
-                      color: '#0ea5e9',
-                      border: '1px solid rgba(14,165,233,0.35)',
-                      background: 'rgba(14,165,233,0.08)',
+                      color: '#16a34a',
+                      border: '1px solid rgba(34,197,94,0.35)',
+                      background: 'rgba(34,197,94,0.1)',
                       fontWeight: 600,
                       padding: '0.45rem 1rem',
                       fontSize: '0.85rem',
@@ -844,11 +844,11 @@ const PortalLeave = () => {
                       alignItems: 'center',
                       gap: '0.35rem',
                     }}
-                    onClick={() => handleManagerAction(selectedDetail.id, 'manager_approved')}
+                    onClick={() => handleManagerAction(selectedDetail.id, 'approved')}
                     disabled={actionProcessing}
                   >
                     {actionProcessing ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
-                    <span>Mgr Approve</span>
+                    <span>Approve</span>
                   </button>
                   <button
                     type="button"
@@ -864,11 +864,11 @@ const PortalLeave = () => {
                       alignItems: 'center',
                       gap: '0.35rem',
                     }}
-                    onClick={() => handleManagerAction(selectedDetail.id, 'manager_rejected')}
+                    onClick={() => handleManagerAction(selectedDetail.id, 'rejected')}
                     disabled={actionProcessing}
                   >
                     {actionProcessing ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Ban size={14} />}
-                    <span>Mgr Reject</span>
+                    <span>Reject</span>
                   </button>
                 </>
               )}
