@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import useAuthStore from '../../../store/authStore';
 import api from '../../../services/api';
+import { isLeaveApprovalManager } from '../../../utils/hrRoles';
 
 const HR_BLUE = '#3b82f6';
 
@@ -14,37 +15,36 @@ export const HRSidebar = ({ isMobileOpen, closeMobileOpen }) => {
   const user = useAuthStore(state => state.user);
   const isSuperAdmin = user?.role === 'super_admin' || user?.roles?.includes('super_admin');
   const isHRAdmin = isSuperAdmin || user?.role === 'solar_hr_admin' || user?.roles?.includes('solar_hr_admin');
+  const canApprove = isLeaveApprovalManager(user);
 
   const [leaveCount, setLeaveCount] = useState(0);
   const [attendanceCount, setAttendanceCount] = useState(0);
 
   const fetchCounts = useCallback(async () => {
     if (!isHRAdmin) return;
+    if (!canApprove) {
+      setLeaveCount(0);
+      setAttendanceCount(0);
+      return;
+    }
     try {
-      const [leaveRes, attRes] = await Promise.allSettled([
+      const [leaveRes, attRes, remoteRes] = await Promise.allSettled([
         api.get('/hr/leaves/unapproved-counts'),
         api.get('/hr/attendance/regularizations', { params: { status: 'all' } }),
+        api.get('/hr/attendance/remote-requests', { params: { status: 'all' } }),
       ]);
 
       if (leaveRes.status === 'fulfilled' && leaveRes.value.data) {
-        if (isSuperAdmin && user?.role !== 'solar_hr_admin' && !user?.roles?.includes('solar_hr_admin')) {
-          setLeaveCount(leaveRes.value.data.super_admin_count ?? 0);
-        } else {
-          setLeaveCount(leaveRes.value.data.hr_admin_count ?? 0);
-        }
+        setLeaveCount(leaveRes.value.data.pending ?? 0);
       }
 
-      if (attRes.status === 'fulfilled' && attRes.value.data) {
-        if (isSuperAdmin && user?.role !== 'solar_hr_admin' && !user?.roles?.includes('solar_hr_admin')) {
-          setAttendanceCount((attRes.value.data.pending_count ?? 0) + (attRes.value.data.manager_approved_count ?? 0));
-        } else {
-          setAttendanceCount(attRes.value.data.manager_approved_count ?? 0);
-        }
-      }
+      const pendingReg = (attRes.status === 'fulfilled' && attRes.value.data) ? (attRes.value.data.pending_count ?? 0) : 0;
+      const pendingRemote = (remoteRes.status === 'fulfilled' && remoteRes.value.data) ? (remoteRes.value.data.pending_count ?? 0) : 0;
+      setAttendanceCount(pendingReg + pendingRemote);
     } catch {
       // silent
     }
-  }, [isHRAdmin, isSuperAdmin, user]);
+  }, [isHRAdmin, canApprove]);
 
   useEffect(() => {
     fetchCounts();

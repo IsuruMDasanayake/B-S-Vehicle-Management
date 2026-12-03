@@ -76,7 +76,8 @@ const REASON_LABELS = {
 const PortalAttendance = () => {
   const navigate = useNavigate();
   const user = useAuthStore(s => s.user);
-  const isManager = isLeaveApprovalManager(user) || user?.role === 'super_admin' || user?.role === 'solar_hr_admin';
+  const canApprove = isLeaveApprovalManager(user);
+  const isManager = canApprove || user?.role === 'super_admin' || user?.role === 'solar_hr_admin';
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (isManager && searchParams.get('tab') === 'remote-approvals')
     ? 'remote-approvals'
@@ -102,17 +103,17 @@ const PortalAttendance = () => {
   const [teamLoading, setTeamLoading] = useState(false);
   const [teamPendingCount, setTeamPendingCount] = useState(0);
   const [teamFilter, setTeamFilter] = useState('pending'); // 'pending' | 'all'
-  const [managerActionModal, setManagerActionModal] = useState({ open: false, item: null, action: 'manager_approved', notes: '' });
+  const [managerActionModal, setManagerActionModal] = useState({ open: false, item: null, action: 'approved', notes: '' });
   const [managerActionSubmitting, setManagerActionSubmitting] = useState(false);
 
   // ── Manager Team Remote Attendance State ──
   const [teamRemoteRequests, setTeamRemoteRequests] = useState([]);
   const [teamRemoteLoading, setTeamRemoteLoading] = useState(false);
   const [teamRemotePendingCount, setTeamRemotePendingCount] = useState(0);
-  const [teamRemoteCounts, setTeamRemoteCounts] = useState({ pending: 0, manager_approved: 0, approved: 0, rejected: 0, total: 0 });
-  const [teamRemoteFilter, setTeamRemoteFilter] = useState('pending'); // 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'all'
+  const [teamRemoteCounts, setTeamRemoteCounts] = useState({ pending: 0, approved: 0, rejected: 0, total: 0 });
+  const [teamRemoteFilter, setTeamRemoteFilter] = useState('pending'); // 'pending' | 'approved' | 'rejected' | 'all'
   const [teamRemoteSearch, setTeamRemoteSearch] = useState('');
-  const [remoteActionModal, setRemoteActionModal] = useState({ open: false, item: null, action: 'manager_approved', notes: '' });
+  const [remoteActionModal, setRemoteActionModal] = useState({ open: false, item: null, action: 'approved', notes: '' });
   const [remoteActionSubmitting, setRemoteActionSubmitting] = useState(false);
   const [previewPhotoModal, setPreviewPhotoModal] = useState({ open: false, url: '', title: '' });
 
@@ -160,10 +161,11 @@ const PortalAttendance = () => {
     try {
       const res = await api.patch(`/hr/attendance/remote-requests/${remoteActionModal.item.id}/review`, {
         status: remoteActionModal.action,
+        notes: remoteActionModal.notes,
         manager_notes: remoteActionModal.notes,
       });
       toast.success(res.data?.message || 'Remote request updated successfully');
-      setRemoteActionModal({ open: false, item: null, action: 'manager_approved', notes: '' });
+      setRemoteActionModal({ open: false, item: null, action: 'approved', notes: '' });
       await fetchTeamRemoteRequests();
       window.dispatchEvent(new Event('hr-remote-attendance-updated'));
     } catch (err) {
@@ -214,8 +216,8 @@ const PortalAttendance = () => {
         notes: managerActionModal.notes,
         admin_notes: managerActionModal.notes,
       });
-      toast.success(res.data?.message || (managerActionModal.action === 'manager_approved' ? 'Adjustment approved and forwarded to HR' : 'Adjustment rejected'));
-      setManagerActionModal({ open: false, item: null, action: 'manager_approved', notes: '' });
+      toast.success(res.data?.message || (managerActionModal.action === 'approved' ? 'Clock-out adjustment approved and attendance updated' : 'Adjustment rejected'));
+      setManagerActionModal({ open: false, item: null, action: 'approved', notes: '' });
       await fetchTeamAdjustments();
       window.dispatchEvent(new Event('hr-attendance-updated'));
     } catch (err) {
@@ -345,7 +347,7 @@ const PortalAttendance = () => {
         requested_clock_out_time: targetDateTime,
         reason: regForm.reason,
       });
-      toast.success('Missing attendance clock-out time submitted for Manager & HR review');
+      toast.success('Missing attendance clock-out time submitted for GM / Manager approval');
       setRegModalOpen(false);
       setSelectedReg(null);
       await Promise.all([fetchHistory(), fetchMyReport()]);
@@ -501,7 +503,7 @@ const PortalAttendance = () => {
             <div>
               <h1 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0 }}>Team Clock-Out Adjustments</h1>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '0.2rem 0 0' }}>
-                Review and approve team departure times before forwarding to HR for finalization.
+                Review and approve team departure times. Approving updates the official attendance record immediately.
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.35rem' }}>
@@ -579,15 +581,13 @@ const PortalAttendance = () => {
                             borderRadius: '999px',
                             fontSize: '0.68rem',
                             fontWeight: 700,
-                            background: item.status === 'approved' ? 'rgba(34,197,94,0.1)' : item.status === 'manager_approved' ? 'rgba(14,165,233,0.12)' : item.status.includes('rejected') ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.12)',
-                            color: item.status === 'approved' ? '#16a34a' : item.status === 'manager_approved' ? '#0284c7' : item.status.includes('rejected') ? '#dc2626' : '#d97706',
+                            background: (item.status === 'approved' || item.status === 'manager_approved') ? 'rgba(34,197,94,0.1)' : item.status.includes('rejected') ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.12)',
+                            color: (item.status === 'approved' || item.status === 'manager_approved') ? '#16a34a' : item.status.includes('rejected') ? '#dc2626' : '#d97706',
                           }}
                         >
-                          {item.status === 'pending' && 'PENDING MGR'}
-                          {item.status === 'manager_approved' && 'MGR APPROVED · PENDING HR'}
-                          {item.status === 'manager_rejected' && 'MGR REJECTED'}
-                          {item.status === 'approved' && 'HR APPROVED'}
-                          {item.status === 'rejected' && 'HR REJECTED'}
+                          {item.status === 'pending' && 'PENDING APPROVAL'}
+                          {(item.status === 'approved' || item.status === 'manager_approved') && 'APPROVED'}
+                          {item.status.includes('rejected') && 'REJECTED'}
                         </span>
                       </div>
                     </div>
@@ -618,11 +618,11 @@ const PortalAttendance = () => {
                       </div>
                     )}
 
-                    {isPending && (
+                    {isPending && canApprove && (
                       <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', borderTop: '1px solid var(--surface-2)', paddingTop: '0.75rem' }}>
                         <button
                           type="button"
-                          onClick={() => setManagerActionModal({ open: true, item, action: 'manager_rejected', notes: '' })}
+                          onClick={() => setManagerActionModal({ open: true, item, action: 'rejected', notes: '' })}
                           style={{
                             background: 'transparent',
                             color: '#ef4444',
@@ -637,13 +637,13 @@ const PortalAttendance = () => {
                             gap: '0.3rem',
                           }}
                         >
-                          <X size={13} /> Mgr Reject
+                          <X size={13} /> Reject
                         </button>
                         <button
                           type="button"
-                          onClick={() => setManagerActionModal({ open: true, item, action: 'manager_approved', notes: '' })}
+                          onClick={() => setManagerActionModal({ open: true, item, action: 'approved', notes: '' })}
                           style={{
-                            background: '#0284c7',
+                            background: '#16a34a',
                             color: '#fff',
                             border: 'none',
                             borderRadius: '6px',
@@ -656,7 +656,7 @@ const PortalAttendance = () => {
                             gap: '0.3rem',
                           }}
                         >
-                          <Check size={13} /> Mgr Approve
+                          <Check size={13} /> Approve
                         </button>
                       </div>
                     )}
@@ -683,11 +683,10 @@ const PortalAttendance = () => {
             {/* Status Filter Chips */}
             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
               {[
-                { key: 'pending',          label: `Pending Review (${teamRemoteCounts.pending || 0})` },
-                { key: 'manager_approved', label: `Manager Approved (${teamRemoteCounts.manager_approved || 0})` },
-                { key: 'approved',         label: `HR Final (${teamRemoteCounts.approved || 0})` },
-                { key: 'rejected',         label: `Rejected (${teamRemoteCounts.rejected || 0})` },
-                { key: 'all',              label: `All (${teamRemoteCounts.total || 0})` },
+                { key: 'pending',  label: `Pending Review (${teamRemoteCounts.pending || 0})` },
+                { key: 'approved', label: `Approved (${teamRemoteCounts.approved || 0})` },
+                { key: 'rejected', label: `Rejected (${teamRemoteCounts.rejected || 0})` },
+                { key: 'all',      label: `All (${teamRemoteCounts.total || 0})` },
               ].map(f => (
                 <button
                   key={f.key}
@@ -924,37 +923,32 @@ const PortalAttendance = () => {
                         <div>
                           {item.status === 'pending' && (
                             <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '0.25rem 0.6rem', borderRadius: '4px' }}>
-                              Stage 1: Pending Line Manager Review
+                              Pending GM / Manager Approval
                             </span>
                           )}
-                          {item.status === 'manager_approved' && (
-                            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '0.25rem 0.6rem', borderRadius: '4px' }}>
-                              Manager Approved ({item.manager_reviewer?.name || 'Line Manager'}) · Awaiting HR Sign-Off
-                            </span>
-                          )}
-                          {item.status === 'approved' && (
+                          {(item.status === 'approved' || item.status === 'manager_approved') && (
                             <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#15803d', background: '#dcfce7', padding: '0.25rem 0.6rem', borderRadius: '4px' }}>
-                              ✓ Final Approved by HR ({item.hr_reviewer?.name || 'HR Admin'}) · Shift Recorded
+                              ✓ Approved ({item.manager_reviewer?.name || item.hr_reviewer?.name || 'GM'}) · Shift Recorded
                             </span>
                           )}
-                          {item.status === 'rejected' && (
+                          {(item.status === 'rejected' || item.status === 'manager_rejected') && (
                             <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '0.25rem 0.6rem', borderRadius: '4px' }}>
                               ✕ Rejected ({item.manager_reviewer?.name || item.hr_reviewer?.name || 'Reviewer'})
                             </span>
                           )}
-                          {(item.manager_review_notes || item.hr_review_notes || item.rejection_reason) && (
+                          {(item.manager_notes || item.manager_review_notes || item.hr_notes || item.hr_review_notes || item.rejection_reason) && (
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                              Notes: {item.manager_review_notes || item.hr_review_notes || item.rejection_reason}
+                              Notes: {item.manager_notes || item.manager_review_notes || item.hr_notes || item.hr_review_notes || item.rejection_reason}
                             </div>
                           )}
                         </div>
 
                         {/* Action Buttons for Pending Requests */}
-                        {item.status === 'pending' && (
+                        {item.status === 'pending' && canApprove && (
                           <div style={{ display: 'flex', gap: '0.5rem' }}>
                             <button
                               type="button"
-                              onClick={() => setRemoteActionModal({ open: true, item, action: 'manager_rejected', notes: '' })}
+                              onClick={() => setRemoteActionModal({ open: true, item, action: 'rejected', notes: '' })}
                               style={{
                                 background: 'transparent',
                                 color: '#ef4444',
@@ -969,11 +963,11 @@ const PortalAttendance = () => {
                                 gap: '0.3rem',
                               }}
                             >
-                              <X size={13} /> Mgr Reject
+                              <X size={13} /> Reject
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRemoteActionModal({ open: true, item, action: 'manager_approved', notes: '' })}
+                              onClick={() => setRemoteActionModal({ open: true, item, action: 'approved', notes: '' })}
                               style={{
                                 background: '#059669',
                                 color: '#fff',
@@ -988,7 +982,7 @@ const PortalAttendance = () => {
                                 gap: '0.3rem',
                               }}
                             >
-                              <Check size={13} /> Mgr Approve (Stage 1)
+                              <Check size={13} /> Approve
                             </button>
                           </div>
                         )}
@@ -1483,7 +1477,7 @@ const PortalAttendance = () => {
                         </h3>
                       </div>
                       <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
-                        You clocked in for these shifts but departure was not recorded. To avoid deduction, submit your actual departure time for Manager &amp; HR approval.
+                        You clocked in for these shifts but departure was not recorded. To avoid deduction, submit your actual departure time for GM / Manager approval.
                       </p>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
@@ -2008,7 +2002,7 @@ const PortalAttendance = () => {
         }}>
           <div className="card" style={{ width: '100%', maxWidth: '440px', padding: '1.5rem', background: 'var(--white)', borderRadius: '12px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
             <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '0 0 0.4rem', color: 'var(--dark)' }}>
-              {managerActionModal.action === 'manager_approved' ? 'Manager Approval' : 'Manager Rejection'}
+              {managerActionModal.action === 'approved' ? 'Approve Clock-Out Adjustment' : 'Reject Clock-Out Adjustment'}
             </h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem', lineHeight: 1.4 }}>
               Employee: <strong>{managerActionModal.item.employee?.full_name}</strong> · Shift: {new Date(managerActionModal.item.attendance?.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br />
@@ -2019,12 +2013,12 @@ const PortalAttendance = () => {
             <form onSubmit={handleManagerActionSubmit}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--dark)' }}>
-                  Manager Remarks (Optional)
+                  Remarks (Optional)
                 </label>
                 <textarea
                   rows={3}
                   className="form-control"
-                  placeholder={managerActionModal.action === 'manager_approved' ? 'e.g. Verified site work with project team...' : 'e.g. Clock-out time does not match log...'}
+                  placeholder={managerActionModal.action === 'approved' ? 'e.g. Verified site work with project team...' : 'e.g. Clock-out time does not match log...'}
                   value={managerActionModal.notes}
                   onChange={e => setManagerActionModal(prev => ({ ...prev, notes: e.target.value }))}
                   style={{ width: '100%', padding: '0.6rem', fontSize: '0.82rem', resize: 'vertical' }}
@@ -2034,7 +2028,7 @@ const PortalAttendance = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button
                   type="button"
-                  onClick={() => setManagerActionModal({ open: false, item: null, action: 'manager_approved', notes: '' })}
+                  onClick={() => setManagerActionModal({ open: false, item: null, action: 'approved', notes: '' })}
                   className="btn btn-ghost"
                   style={{ border: '1px solid var(--surface-2)', padding: '0.5rem 1rem' }}
                   disabled={managerActionSubmitting}
@@ -2045,7 +2039,7 @@ const PortalAttendance = () => {
                   type="submit"
                   className="btn"
                   style={{
-                    background: managerActionModal.action === 'manager_approved' ? '#0284c7' : '#ef4444',
+                    background: managerActionModal.action === 'approved' ? '#16a34a' : '#ef4444',
                     color: '#fff',
                     border: 'none',
                     padding: '0.5rem 1.25rem',
@@ -2058,7 +2052,7 @@ const PortalAttendance = () => {
                       <Loader2 size={13} className="animate-spin" /> Processing...
                     </span>
                   ) : (
-                    managerActionModal.action === 'manager_approved' ? 'Confirm Approval' : 'Confirm Rejection'
+                    managerActionModal.action === 'approved' ? 'Confirm Approval' : 'Confirm Rejection'
                   )}
                 </button>
               </div>
@@ -2076,23 +2070,23 @@ const PortalAttendance = () => {
         }}>
           <div className="card" style={{ width: '100%', maxWidth: '460px', padding: '1.5rem', background: 'var(--white)', borderRadius: '12px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
             <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '0 0 0.4rem', color: 'var(--dark)' }}>
-              {remoteActionModal.action === 'manager_approved' ? 'Manager Approval (Stage 1)' : 'Manager Rejection'}
+              {remoteActionModal.action === 'approved' ? 'Approve Remote Attendance' : 'Reject Remote Attendance'}
             </h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1.25rem', lineHeight: 1.4 }}>
               For <strong>{remoteActionModal.item.employee?.full_name}</strong> · Remote {remoteActionModal.item.request_type === 'clock_in' ? 'Clock-In' : 'Clock-Out'} at <strong>{remoteActionModal.item.location_name}</strong>.
-              {remoteActionModal.action === 'manager_approved' ? ' Once approved by manager, this request will be forwarded to HR Admin for final shift creation.' : ' Please state why this remote attendance request is being rejected.'}
+              {remoteActionModal.action === 'approved' ? ' Approving will immediately record this shift into the official attendance log.' : ' Please state why this remote attendance request is being rejected.'}
             </p>
 
             <form onSubmit={handleRemoteActionSubmit}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--dark)' }}>
-                  Manager Remarks / Notes {remoteActionModal.action === 'manager_rejected' && <span style={{ color: '#ef4444' }}>*</span>}
+                  Remarks / Notes {remoteActionModal.action === 'rejected' && <span style={{ color: '#ef4444' }}>*</span>}
                 </label>
                 <textarea
-                  required={remoteActionModal.action === 'manager_rejected'}
+                  required={remoteActionModal.action === 'rejected'}
                   rows={3}
                   className="form-control"
-                  placeholder={remoteActionModal.action === 'manager_approved' ? 'e.g. Verified field assignment with installation team...' : 'e.g. Employee was scheduled at head office, not field site...'}
+                  placeholder={remoteActionModal.action === 'approved' ? 'e.g. Verified field assignment with installation team...' : 'e.g. Employee was scheduled at head office, not field site...'}
                   value={remoteActionModal.notes}
                   onChange={e => setRemoteActionModal(prev => ({ ...prev, notes: e.target.value }))}
                   style={{ width: '100%', padding: '0.6rem', fontSize: '0.82rem', resize: 'vertical' }}
@@ -2102,7 +2096,7 @@ const PortalAttendance = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button
                   type="button"
-                  onClick={() => setRemoteActionModal({ open: false, item: null, action: 'manager_approved', notes: '' })}
+                  onClick={() => setRemoteActionModal({ open: false, item: null, action: 'approved', notes: '' })}
                   className="btn btn-ghost"
                   style={{ border: '1px solid var(--surface-2)', padding: '0.5rem 1rem' }}
                   disabled={remoteActionSubmitting}
@@ -2113,7 +2107,7 @@ const PortalAttendance = () => {
                   type="submit"
                   className="btn"
                   style={{
-                    background: remoteActionModal.action === 'manager_approved' ? '#059669' : '#ef4444',
+                    background: remoteActionModal.action === 'approved' ? '#059669' : '#ef4444',
                     color: '#fff',
                     border: 'none',
                     padding: '0.5rem 1.25rem',
@@ -2126,7 +2120,7 @@ const PortalAttendance = () => {
                       <Loader2 size={13} className="animate-spin" /> Processing...
                     </span>
                   ) : (
-                    remoteActionModal.action === 'manager_approved' ? 'Confirm Manager Approval' : 'Confirm Rejection'
+                    remoteActionModal.action === 'approved' ? 'Confirm & Record Shift' : 'Confirm Rejection'
                   )}
                 </button>
               </div>

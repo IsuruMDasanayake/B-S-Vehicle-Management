@@ -82,17 +82,16 @@ const AttendanceList = () => {
   // Clock-out adjustments state
   const [regularizations, setRegularizations] = useState([]);
   const [pendingRegCount, setPendingRegCount] = useState(0);
-  const [mgrApprovedRegCount, setMgrApprovedRegCount] = useState(0);
   const [approvedRegCount, setApprovedRegCount] = useState(0);
-  const [regFilter, setRegFilter] = useState('pending'); // 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'all'
-  const [regModal, setRegModal] = useState({ open: false, item: null, action: 'manager_approved', notes: '' });
+  const [regFilter, setRegFilter] = useState('pending'); // 'pending' | 'approved' | 'rejected' | 'all'
+  const [regModal, setRegModal] = useState({ open: false, item: null, action: 'approved', notes: '' });
   const [regProcessing, setRegProcessing] = useState(false);
 
   // Remote Attendance requests state
   const [remoteRequests, setRemoteRequests] = useState([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteCounts, setRemoteCounts] = useState({ pending: 0, manager_approved: 0, approved: 0, rejected: 0, total: 0 });
-  const [remoteFilter, setRemoteFilter] = useState('manager_approved'); // default for HR: 'manager_approved' (ready for final sign-off)
+  const [remoteCounts, setRemoteCounts] = useState({ pending: 0, approved: 0, rejected: 0, total: 0 });
+  const [remoteFilter, setRemoteFilter] = useState('pending'); // 'pending' | 'approved' | 'rejected' | 'all'
   const [remoteSearch, setRemoteSearch] = useState('');
   const [remoteModal, setRemoteModal] = useState({ open: false, item: null, action: 'approved', notes: '' });
   const [remoteProcessing, setRemoteProcessing] = useState(false);
@@ -108,7 +107,6 @@ const AttendanceList = () => {
       const res = await api.get('/hr/attendance/regularizations', { params: { status: regFilter } });
       setRegularizations(res.data.data || []);
       setPendingRegCount(res.data.pending_count || 0);
-      setMgrApprovedRegCount(res.data.manager_approved_count || 0);
       setApprovedRegCount(res.data.approved_count || 0);
     } catch {
       // silent
@@ -122,10 +120,9 @@ const AttendanceList = () => {
       setRemoteRequests(res.data.data || []);
       const counts = res.data.counts || {
         pending: res.data.pending_count ?? 0,
-        manager_approved: res.data.manager_approved_count ?? 0,
         approved: res.data.approved_count ?? 0,
         rejected: res.data.rejected_count ?? 0,
-        total: (res.data.pending_count ?? 0) + (res.data.manager_approved_count ?? 0) + (res.data.approved_count ?? 0) + (res.data.rejected_count ?? 0),
+        total: (res.data.pending_count ?? 0) + (res.data.approved_count ?? 0) + (res.data.rejected_count ?? 0),
       };
       setRemoteCounts(counts);
     } catch {
@@ -257,14 +254,8 @@ const AttendanceList = () => {
         notes: regModal.notes,
         admin_notes: regModal.notes,
       });
-      const actionLabels = {
-        manager_approved: 'approved by Manager and forwarded to HR',
-        manager_rejected: 'rejected by Manager',
-        approved: 'officially approved by HR',
-        rejected: 'rejected by HR',
-      };
-      toast.success(res.data?.message || `Clock-out adjustment ${actionLabels[regModal.action] || 'processed'}`);
-      setRegModal({ open: false, item: null, action: 'manager_approved', notes: '' });
+      toast.success(res.data?.message || (regModal.action === 'approved' ? 'Clock-out adjustment approved' : 'Clock-out adjustment rejected'));
+      setRegModal({ open: false, item: null, action: 'approved', notes: '' });
       await fetchData();
       window.dispatchEvent(new Event('hr-attendance-updated'));
     } catch (err) {
@@ -290,12 +281,9 @@ const AttendanceList = () => {
     try {
       const payload = {
         status: remoteModal.action,
+        notes: remoteModal.notes,
+        manager_notes: remoteModal.notes,
       };
-      if (remoteModal.action === 'approved' || remoteModal.action === 'rejected') {
-        payload.hr_notes = remoteModal.notes;
-      } else {
-        payload.manager_notes = remoteModal.notes;
-      }
 
       const res = await api.patch(`/hr/attendance/remote-requests/${remoteModal.item.id}/review`, payload);
       toast.success(res.data?.message || 'Remote request processed successfully');
@@ -374,7 +362,7 @@ const AttendanceList = () => {
           }}
         >
           Clock-Out Adjustments
-          {(pendingRegCount + mgrApprovedRegCount) > 0 && (
+          {pendingRegCount > 0 && (
             <span
               style={{
                 background: viewTab === 'adjustments' ? '#fff' : '#ef4444',
@@ -384,9 +372,9 @@ const AttendanceList = () => {
                 padding: '0.1rem 0.45rem',
                 borderRadius: '999px',
               }}
-              title={`${pendingRegCount} pending manager review, ${mgrApprovedRegCount} awaiting HR final approval`}
+              title={`${pendingRegCount} pending GM approval`}
             >
-              {pendingRegCount + mgrApprovedRegCount}
+              {pendingRegCount}
             </span>
           )}
         </button>
@@ -409,7 +397,7 @@ const AttendanceList = () => {
         >
           <Globe size={15} />
           Remote Attendance
-          {(remoteCounts.manager_approved + remoteCounts.pending) > 0 && (
+          {(remoteCounts.pending || 0) > 0 && (
             <span
               style={{
                 background: viewTab === 'remote' ? '#fff' : '#059669',
@@ -419,9 +407,9 @@ const AttendanceList = () => {
                 padding: '0.1rem 0.45rem',
                 borderRadius: '999px',
               }}
-              title={`${remoteCounts.manager_approved} awaiting HR final sign-off, ${remoteCounts.pending} awaiting manager`}
+              title={`${remoteCounts.pending} pending GM approval`}
             >
-              {remoteCounts.manager_approved + remoteCounts.pending}
+              {remoteCounts.pending}
             </span>
           )}
         </button>
@@ -602,8 +590,7 @@ const AttendanceList = () => {
             {/* Filter buttons */}
             <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
               {[
-                { key: 'pending', label: `Pending Manager (${pendingRegCount})` },
-                { key: 'manager_approved', label: `Awaiting HR (${mgrApprovedRegCount})` },
+                { key: 'pending', label: `Pending (${pendingRegCount})` },
                 { key: 'approved', label: `Approved (${approvedRegCount})` },
                 { key: 'rejected', label: 'Rejected' },
                 { key: 'all', label: 'All' },
@@ -648,21 +635,17 @@ const AttendanceList = () => {
                   const att = item.attendance;
                   const emp = item.employee;
                   const isPending = item.status === 'pending';
-                  const isManagerApproved = item.status === 'manager_approved';
-                  const isApproved = item.status === 'approved';
+                  const isApproved = item.status === 'approved' || item.status === 'manager_approved';
                   const isRejected = item.status === 'rejected' || item.status === 'manager_rejected';
 
-                  // Is current user the line manager for this employee?
-                  const isDirectLineManager = Boolean(user?.id && emp?.manager?.user_id === user.id);
-                  const canManagerReview = isSuperAdmin || isManager || isDirectLineManager;
+                  const canManagerReview = isSuperAdmin || isManager;
 
                   const shiftDate = att?.date ? new Date(att.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
                   const clockIn = att?.clock_in_time ? new Date(att.clock_in_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—';
                   const recordedOut = att?.clock_out_time ? new Date(att.clock_out_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '— (Blank / Missing)';
                   const requestedOut = item.requested_clock_out_time ? new Date(item.requested_clock_out_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—';
 
-                  const mgrReviewerName = item.manager_reviewer?.name || (item.manager_approved_by ? 'Manager' : null);
-                  const hrReviewerName = item.reviewer?.name || (item.reviewed_by ? 'HR Admin' : null);
+                  const reviewerName = item.manager_reviewer?.name || item.reviewer?.name || (item.manager_approved_by ? 'GM / Manager' : null);
 
                   return (
                     <tr key={item.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
@@ -684,118 +667,33 @@ const AttendanceList = () => {
                       </td>
                       <td style={{ padding: '0.75rem 1rem', fontSize: '0.78rem', color: 'var(--text-muted)', maxWidth: '220px' }}>
                         <div style={{ whiteSpace: 'normal', lineHeight: 1.35 }}>{item.reason}</div>
-                        {item.manager_notes && (
+                        {(item.manager_notes || item.admin_notes) && (
                           <div style={{ fontSize: '0.7rem', color: '#0284c7', marginTop: '0.2rem', fontStyle: 'italic' }}>
-                            Mgr Note: {item.manager_notes}
-                          </div>
-                        )}
-                        {item.admin_notes && (
-                          <div style={{ fontSize: '0.7rem', color: '#16a34a', marginTop: '0.2rem', fontStyle: 'italic' }}>
-                            HR Note: {item.admin_notes}
+                            Note: {item.manager_notes || item.admin_notes}
                           </div>
                         )}
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                          {/* Step 1: Line Manager / GM / Project Director */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
-                            <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '55px' }}>Manager:</span>
-                            {item.status === 'pending' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(245,158,11,0.12)', color: '#d97706' }}>
-                                Pending Review
-                              </span>
-                            ) : item.status === 'manager_rejected' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(239,68,68,0.12)', color: '#dc2626' }}>
-                                Rejected {mgrReviewerName ? `by ${mgrReviewerName}` : ''}
-                              </span>
-                            ) : (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(14,165,233,0.12)', color: '#0284c7' }}>
-                                Approved {mgrReviewerName ? `by ${mgrReviewerName}` : ''}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Step 2: HR Admin Sign-off */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
-                            <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '55px' }}>HR Admin:</span>
-                            {item.status === 'approved' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(34,197,94,0.12)', color: '#16a34a' }}>
-                                Approved {hrReviewerName ? `by ${hrReviewerName}` : ''}
-                              </span>
-                            ) : item.status === 'rejected' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(239,68,68,0.12)', color: '#dc2626' }}>
-                                Rejected {hrReviewerName ? `by ${hrReviewerName}` : ''}
-                              </span>
-                            ) : item.status === 'manager_approved' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(245,158,11,0.12)', color: '#d97706' }}>
-                                Awaiting HR Sign-off
-                              </span>
-                            ) : item.status === 'manager_rejected' ? (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 600, background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
-                                Skipped (Manager Rejected)
-                              </span>
-                            ) : (
-                              <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 600, background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
-                                Waiting for Manager
-                              </span>
-                            )}
-                          </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
+                          <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '58px' }}>GM / Mgr:</span>
+                          {isPending ? (
+                            <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(245,158,11,0.12)', color: '#d97706' }}>
+                              Pending Approval
+                            </span>
+                          ) : isRejected ? (
+                            <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(239,68,68,0.12)', color: '#dc2626' }}>
+                              Rejected {reviewerName ? `by ${reviewerName}` : ''}
+                            </span>
+                          ) : (
+                            <span style={{ padding: '0.15rem 0.5rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(34,197,94,0.12)', color: '#16a34a' }}>
+                              Approved {reviewerName ? `by ${reviewerName}` : ''}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td style={{ padding: '0.75rem 1rem' }}>
-                        {/* If pending manager review */}
                         {isPending && (
                           canManagerReview ? (
-                            <div style={{ display: 'flex', gap: '0.35rem' }}>
-                              <button
-                                onClick={() => openRegModal(item, 'manager_approved')}
-                                style={{
-                                  background: '#0284c7',
-                                  color: '#fff',
-                                  border: 'none',
-                                  borderRadius: '5px',
-                                  padding: '0.25rem 0.55rem',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '0.2rem',
-                                }}
-                                title="Approve as Manager (Forwards to HR)"
-                              >
-                                <Check size={12} /> Mgr Approve
-                              </button>
-                              <button
-                                onClick={() => openRegModal(item, 'manager_rejected')}
-                                style={{
-                                  background: 'transparent',
-                                  color: '#ef4444',
-                                  border: '1px solid rgba(239,68,68,0.3)',
-                                  borderRadius: '5px',
-                                  padding: '0.25rem 0.55rem',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '0.2rem',
-                                }}
-                                title="Reject as Manager"
-                              >
-                                <X size={12} /> Mgr Reject
-                              </button>
-                            </div>
-                          ) : (
-                            <span style={{ fontSize: '0.72rem', color: '#d97706', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              <Clock size={12} /> Awaiting Manager
-                            </span>
-                          )
-                        )}
-
-                        {/* If manager approved, awaiting HR final sign-off */}
-                        {isManagerApproved && (
-                          isHR ? (
                             <div style={{ display: 'flex', gap: '0.35rem' }}>
                               <button
                                 onClick={() => openRegModal(item, 'approved')}
@@ -812,9 +710,9 @@ const AttendanceList = () => {
                                   alignItems: 'center',
                                   gap: '0.2rem',
                                 }}
-                                title="HR Final Approval (Applies departure time)"
+                                title="Approve & apply clock-out time"
                               >
-                                <Check size={12} /> HR Approve
+                                <Check size={12} /> Approve
                               </button>
                               <button
                                 onClick={() => openRegModal(item, 'rejected')}
@@ -831,22 +729,21 @@ const AttendanceList = () => {
                                   alignItems: 'center',
                                   gap: '0.2rem',
                                 }}
-                                title="HR Reject"
+                                title="Reject Request"
                               >
-                                <X size={12} /> HR Reject
+                                <X size={12} /> Reject
                               </button>
                             </div>
                           ) : (
-                            <span style={{ fontSize: '0.72rem', color: '#0284c7', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              <Clock size={12} /> Awaiting HR
+                            <span style={{ fontSize: '0.72rem', color: '#d97706', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <Clock size={12} /> Pending GM
                             </span>
                           )
                         )}
 
-                        {/* If already finalized */}
                         {isApproved && (
                           <span style={{ fontSize: '0.72rem', color: '#16a34a', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                            <CheckCircle size={13} /> Finalized
+                            <CheckCircle size={13} /> Approved
                           </span>
                         )}
 
@@ -865,7 +762,7 @@ const AttendanceList = () => {
         </div>
       )}
 
-      {/* ── View 3: Remote Attendance (Manager & HR Final Sign-off) ─────────── */}
+      {/* ── View 3: Remote Attendance (GM Approval) ─────────── */}
       {viewTab === 'remote' && (
         <div>
           {/* Header */}
@@ -873,19 +770,18 @@ const AttendanceList = () => {
             <div>
               <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 0.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Globe size={22} color="#059669" />
-                Remote Attendance Requests (Two-Tier Sign-off)
+                Remote Attendance Requests
               </h2>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: 0 }}>
-                Employees submitting attendance outside geo-fences. Stage 1: Line Manager verifies duty. Stage 2: HR Admin confirms and records shift into attendance records.
+                Employees submitting attendance outside geo-fences. GM / Approval Manager verifies duty and records the shift directly into attendance records.
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
               {[
-                { key: 'manager_approved', label: `Ready for HR Approval (${remoteCounts.manager_approved || 0})` },
-                { key: 'pending',          label: `Awaiting Manager (${remoteCounts.pending || 0})` },
-                { key: 'approved',         label: `HR Approved & Recorded (${remoteCounts.approved || 0})` },
-                { key: 'rejected',         label: `Rejected (${remoteCounts.rejected || 0})` },
-                { key: 'all',              label: `All Requests (${remoteCounts.total || 0})` },
+                { key: 'pending',  label: `Pending (${remoteCounts.pending || 0})` },
+                { key: 'approved', label: `Approved & Recorded (${remoteCounts.approved || 0})` },
+                { key: 'rejected', label: `Rejected (${remoteCounts.rejected || 0})` },
+                { key: 'all',      label: `All Requests (${remoteCounts.total || 0})` },
               ].map(f => (
                 <button
                   key={f.key}
@@ -925,7 +821,7 @@ const AttendanceList = () => {
             <div style={{ display: 'flex', gap: '0.75rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
               <span>Total in view: <strong>{remoteRequests.length}</strong></span>
               <span>·</span>
-              <span style={{ color: '#059669', fontWeight: 600 }}>Ready for HR: <strong>{remoteCounts.manager_approved || 0}</strong></span>
+              <span style={{ color: '#059669', fontWeight: 600 }}>Pending GM Approval: <strong>{remoteCounts.pending || 0}</strong></span>
             </div>
           </div>
 
@@ -971,15 +867,13 @@ const AttendanceList = () => {
                     const emp = item.employee;
                     const isClockIn = item.request_type === 'clock_in';
                     const isPending = item.status === 'pending';
-                    const isManagerApproved = item.status === 'manager_approved';
-                    const isApproved = item.status === 'approved';
+                    const isApproved = item.status === 'approved' || item.status === 'manager_approved';
                     const isRejected = item.status === 'rejected' || item.status === 'manager_rejected';
 
                     const reqDate = new Date(item.requested_time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
                     const reqTime = new Date(item.requested_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-                    const mgrReviewerName = item.manager_reviewer?.name || (item.manager_reviewed_by ? 'Line Manager' : null);
-                    const hrReviewerName = item.hr_reviewer?.name || (item.hr_reviewed_by ? 'HR Admin' : null);
+                    const reviewerName = item.manager_reviewer?.name || item.hr_reviewer?.name || (item.manager_approved_by ? 'GM / Manager' : null);
 
                     return (
                       <tr key={item.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
@@ -1086,57 +980,29 @@ const AttendanceList = () => {
                           )}
                         </td>
 
-                        {/* Approval Workflow Progress */}
+                        {/* Approval Workflow Progress (Single-Stage GM Approval) */}
                         <td style={{ padding: '0.75rem 1rem' }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                            {/* Stage 1: Line Manager */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
-                              <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '55px' }}>Manager:</span>
+                              <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '58px' }}>GM / Mgr:</span>
                               {isPending ? (
                                 <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(245,158,11,0.12)', color: '#d97706' }}>
-                                  Pending Review
+                                  Pending Approval
                                 </span>
-                              ) : item.status === 'manager_rejected' ? (
+                              ) : isRejected ? (
                                 <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(239,68,68,0.12)', color: '#dc2626' }}>
-                                  Rejected {mgrReviewerName ? `by ${mgrReviewerName}` : ''}
+                                  Rejected {reviewerName ? `by ${reviewerName}` : ''}
                                 </span>
                               ) : (
-                                <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(14,165,233,0.12)', color: '#0284c7' }}>
-                                  Approved {mgrReviewerName ? `by ${mgrReviewerName}` : ''}
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Stage 2: HR Admin */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
-                              <span style={{ fontWeight: 700, color: 'var(--text-muted)', minWidth: '55px' }}>HR Admin:</span>
-                              {isApproved ? (
                                 <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(34,197,94,0.12)', color: '#16a34a' }}>
-                                  Approved {hrReviewerName ? `by ${hrReviewerName}` : ''}
-                                </span>
-                              ) : item.status === 'rejected' ? (
-                                <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(239,68,68,0.12)', color: '#dc2626' }}>
-                                  Rejected {hrReviewerName ? `by ${hrReviewerName}` : ''}
-                                </span>
-                              ) : isManagerApproved ? (
-                                <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 700, background: 'rgba(245,158,11,0.12)', color: '#d97706' }}>
-                                  Awaiting HR Sign-off
-                                </span>
-                              ) : item.status === 'manager_rejected' ? (
-                                <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 600, background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
-                                  Skipped (Mgr Rejected)
-                                </span>
-                              ) : (
-                                <span style={{ padding: '0.12rem 0.45rem', borderRadius: '999px', fontWeight: 600, background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
-                                  Waiting for Manager
+                                  Approved {reviewerName ? `by ${reviewerName}` : ''}
                                 </span>
                               )}
                             </div>
 
-                            {(item.manager_review_notes || item.hr_review_notes) && (
+                            {(item.manager_notes || item.manager_review_notes || item.hr_notes || item.hr_review_notes) && (
                               <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {item.manager_review_notes && <span>Mgr: {item.manager_review_notes} </span>}
-                                {item.hr_review_notes && <span>HR: {item.hr_review_notes}</span>}
+                                Note: {item.manager_notes || item.manager_review_notes || item.hr_notes || item.hr_review_notes}
                               </div>
                             )}
                           </div>
@@ -1144,9 +1010,8 @@ const AttendanceList = () => {
 
                         {/* Actions */}
                         <td style={{ padding: '0.75rem 1rem' }}>
-                          {/* If manager approved, awaiting HR final sign-off */}
-                          {isManagerApproved && (
-                            isHR ? (
+                          {isPending && (
+                            (isSuperAdmin || isManager) ? (
                               <div style={{ display: 'flex', gap: '0.35rem' }}>
                                 <button
                                   onClick={() => openRemoteModal(item, 'approved')}
@@ -1163,9 +1028,9 @@ const AttendanceList = () => {
                                     alignItems: 'center',
                                     gap: '0.2rem',
                                   }}
-                                  title="HR Final Approval (Creates/updates official attendance record)"
+                                  title="Approve & record official attendance shift"
                                 >
-                                  <Check size={12} /> HR Final
+                                  <Check size={12} /> Approve
                                 </button>
                                 <button
                                   onClick={() => openRemoteModal(item, 'rejected')}
@@ -1182,64 +1047,14 @@ const AttendanceList = () => {
                                     alignItems: 'center',
                                     gap: '0.2rem',
                                   }}
-                                  title="HR Reject"
-                                >
-                                  <X size={12} /> Reject
-                                </button>
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: '0.72rem', color: '#0284c7', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                <Clock size={12} /> Awaiting HR
-                              </span>
-                            )
-                          )}
-
-                          {/* If pending manager review */}
-                          {isPending && (
-                            (isSuperAdmin || isManager) ? (
-                              <div style={{ display: 'flex', gap: '0.35rem' }}>
-                                <button
-                                  onClick={() => openRemoteModal(item, 'manager_approved')}
-                                  style={{
-                                    background: '#0284c7',
-                                    color: '#fff',
-                                    border: 'none',
-                                    borderRadius: '5px',
-                                    padding: '0.25rem 0.55rem',
-                                    fontSize: '0.72rem',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '0.2rem',
-                                  }}
-                                  title="Manager Approve (Stage 1)"
-                                >
-                                  <Check size={12} /> Mgr Approve
-                                </button>
-                                <button
-                                  onClick={() => openRemoteModal(item, 'manager_rejected')}
-                                  style={{
-                                    background: 'transparent',
-                                    color: '#ef4444',
-                                    border: '1px solid rgba(239,68,68,0.3)',
-                                    borderRadius: '5px',
-                                    padding: '0.25rem 0.55rem',
-                                    fontSize: '0.72rem',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '0.2rem',
-                                  }}
-                                  title="Manager Reject"
+                                  title="Reject Request"
                                 >
                                   <X size={12} /> Reject
                                 </button>
                               </div>
                             ) : (
                               <span style={{ fontSize: '0.72rem', color: '#d97706', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                <Clock size={12} /> Awaiting Manager
+                                <Clock size={12} /> Pending GM
                               </span>
                             )
                           )}
@@ -1283,19 +1098,16 @@ const AttendanceList = () => {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200, padding: '1rem', backdropFilter: 'blur(2px)' }}>
           <div className="card" style={{ width: '100%', maxWidth: '480px', padding: '1.5rem', background: 'var(--white)', borderRadius: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-              <Clock size={20} color={regModal.action.includes('rejected') ? '#ef4444' : regModal.action.startsWith('manager_') ? '#0284c7' : '#16a34a'} />
+              <Clock size={20} color={regModal.action.includes('rejected') ? '#ef4444' : '#16a34a'} />
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, color: 'var(--dark)' }}>
-                {regModal.action === 'manager_approved' && 'Line Manager / Management Approval'}
-                {regModal.action === 'manager_rejected' && 'Manager Rejection'}
-                {regModal.action === 'approved' && 'HR Final Sign-Off & Approval'}
-                {regModal.action === 'rejected' && 'HR Rejection'}
+                {regModal.action.includes('rejected') ? 'Reject Clock-Out Adjustment' : 'Approve Clock-Out Adjustment'}
               </h3>
             </div>
 
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem', lineHeight: 1.4 }}>
-              {regModal.action.startsWith('manager_')
-                ? 'Step 1 of 2: Line Manager / General Manager / Project Director verification.'
-                : 'Step 2 of 2: Official HR sign-off. Approving will update the attendance log and working hours.'}
+              {regModal.action.includes('rejected')
+                ? 'Please provide a brief reason for rejecting this clock-out adjustment request.'
+                : 'Approving will immediately update the official attendance log and recalculate working hours.'}
             </p>
 
             {/* Request Summary Box */}
@@ -1305,36 +1117,20 @@ const AttendanceList = () => {
               <div><strong>Recorded Clock-In:</strong> {regModal.item.attendance?.clock_in_time ? new Date(regModal.item.attendance.clock_in_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
               <div><strong>Requested Clock-Out:</strong> <span style={{ color: '#0284c7', fontWeight: 700 }}>{new Date(regModal.item.requested_clock_out_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span></div>
               <div style={{ marginTop: '0.35rem', color: 'var(--text-muted)' }}><strong>Reason:</strong> {regModal.item.reason}</div>
-
-              {/* If HR stage, show manager's prior approval */}
-              {!regModal.action.startsWith('manager_') && regModal.item.manager_approved_by && (
-                <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--surface-2)', color: '#0284c7' }}>
-                  <strong>Manager Verified:</strong> {regModal.item.manager_reviewer?.name || 'Line Manager'}
-                  {regModal.item.manager_notes && (
-                    <div style={{ fontStyle: 'italic', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                      "{regModal.item.manager_notes}"
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             <form onSubmit={handleRegActionSubmit}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--dark)' }}>
-                  {regModal.action.startsWith('manager_') ? 'Manager Remarks (Optional)' : 'HR Remarks (Optional)'}
+                  Remarks (Optional)
                 </label>
                 <textarea
                   rows={3}
                   className="form-control"
                   placeholder={
-                    regModal.action === 'manager_approved'
-                      ? 'e.g. Verified work on site until 8:30 PM...'
-                      : regModal.action === 'manager_rejected'
+                    regModal.action.includes('rejected')
                       ? 'e.g. Departure time does not match job completion...'
-                      : regModal.action === 'approved'
-                      ? 'e.g. Approved and timesheet updated.'
-                      : 'e.g. Rejected as per policy...'
+                      : 'e.g. Verified work on site, approved and timesheet updated.'
                   }
                   value={regModal.notes}
                   onChange={e => setRegModal(prev => ({ ...prev, notes: e.target.value }))}
@@ -1347,7 +1143,7 @@ const AttendanceList = () => {
                   type="button"
                   className="btn btn-ghost"
                   style={{ border: '1px solid var(--surface-2)' }}
-                  onClick={() => setRegModal({ open: false, item: null, action: 'manager_approved', notes: '' })}
+                  onClick={() => setRegModal({ open: false, item: null, action: 'approved', notes: '' })}
                   disabled={regProcessing}
                 >
                   Cancel
@@ -1356,11 +1152,7 @@ const AttendanceList = () => {
                   type="submit"
                   className="btn"
                   style={{
-                    background: regModal.action.includes('rejected')
-                      ? '#ef4444'
-                      : regModal.action === 'manager_approved'
-                      ? '#0284c7'
-                      : '#16a34a',
+                    background: regModal.action.includes('rejected') ? '#ef4444' : '#16a34a',
                     color: '#fff',
                     border: 'none',
                     fontWeight: 600,
@@ -1372,13 +1164,7 @@ const AttendanceList = () => {
                       <Loader2 size={14} className="animate-spin" /> Processing...
                     </span>
                   ) : (
-                    regModal.action === 'manager_approved'
-                      ? 'Confirm Manager Approval'
-                      : regModal.action === 'manager_rejected'
-                      ? 'Confirm Manager Rejection'
-                      : regModal.action === 'approved'
-                      ? 'Confirm HR Final Approval'
-                      : 'Confirm HR Rejection'
+                    regModal.action.includes('rejected') ? 'Confirm Rejection' : 'Confirm Approval'
                   )}
                 </button>
               </div>
@@ -1459,7 +1245,7 @@ const AttendanceList = () => {
         </div>
       )}
 
-      {/* Remote Attendance Review Modal (HR & Manager) */}
+      {/* Remote Attendance Review Modal (GM / Approval Manager) */}
       {remoteModal.open && remoteModal.item && (
         <div style={{
           position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
@@ -1468,15 +1254,11 @@ const AttendanceList = () => {
         }}>
           <div className="card" style={{ width: '100%', maxWidth: '480px', padding: '1.5rem', background: 'var(--white)', borderRadius: '12px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
             <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '0 0 0.4rem', color: 'var(--dark)' }}>
-              {remoteModal.action === 'approved'
-                ? 'Confirm HR Final Approval'
-                : remoteModal.action === 'manager_approved'
-                ? 'Confirm Manager Approval (Stage 1)'
-                : 'Confirm Rejection'}
+              {remoteModal.action.includes('rejected') ? 'Confirm Rejection' : 'Confirm Remote Attendance Approval'}
             </h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1.25rem', lineHeight: 1.4 }}>
               For <strong>{remoteModal.item.employee?.full_name}</strong> · Remote {remoteModal.item.request_type === 'clock_in' ? 'Clock-In' : 'Clock-Out'} at <strong>{remoteModal.item.location_name}</strong> on {new Date(remoteModal.item.requested_time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.
-              {remoteModal.action === 'approved' && ' Approving will immediately synchronize this official shift into the attendance sheet (is_remote = true) and calculate worked hours.'}
+              {!remoteModal.action.includes('rejected') && ' Approving will immediately synchronize this official shift into the attendance sheet and calculate worked hours.'}
             </p>
 
             <form onSubmit={handleRemoteSubmit}>
@@ -1489,11 +1271,9 @@ const AttendanceList = () => {
                   rows={3}
                   className="form-control"
                   placeholder={
-                    remoteModal.action === 'approved'
-                      ? 'e.g. Verified with project management, recorded into attendance.'
-                      : remoteModal.action === 'manager_approved'
-                      ? 'e.g. Verified field installation on site.'
-                      : 'e.g. Coordinates do not match assigned client site...'
+                    remoteModal.action.includes('rejected')
+                      ? 'e.g. Coordinates do not match assigned client site...'
+                      : 'e.g. Verified field assignment, recorded into attendance.'
                   }
                   value={remoteModal.notes}
                   onChange={e => setRemoteModal(prev => ({ ...prev, notes: e.target.value }))}
@@ -1515,11 +1295,7 @@ const AttendanceList = () => {
                   type="submit"
                   className="btn"
                   style={{
-                    background: remoteModal.action.includes('rejected')
-                      ? '#ef4444'
-                      : remoteModal.action === 'manager_approved'
-                      ? '#0284c7'
-                      : '#16a34a',
+                    background: remoteModal.action.includes('rejected') ? '#ef4444' : '#16a34a',
                     color: '#fff',
                     border: 'none',
                     fontWeight: 600,
@@ -1530,12 +1306,10 @@ const AttendanceList = () => {
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                       <Loader2 size={14} className="animate-spin" /> Processing...
                     </span>
-                  ) : remoteModal.action === 'approved' ? (
-                    'Confirm & Record Shift'
-                  ) : remoteModal.action === 'manager_approved' ? (
-                    'Confirm Manager Approval'
-                  ) : (
+                  ) : remoteModal.action.includes('rejected') ? (
                     'Confirm Rejection'
+                  ) : (
+                    'Confirm & Record Shift'
                   )}
                 </button>
               </div>

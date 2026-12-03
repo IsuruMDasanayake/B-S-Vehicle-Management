@@ -280,7 +280,15 @@ class HrLeaveController extends Controller
         $query = HrLeave::with(['employee.department', 'employee.designation'])
             ->orderByDesc('created_at');
 
-        if ($request->has('status') && $request->status !== '') $query->where('status', $request->status);
+        if ($request->has('status') && $request->status !== '') {
+            if ($request->status === 'approved') {
+                $query->whereIn('status', ['approved', 'manager_approved']);
+            } elseif ($request->status === 'rejected') {
+                $query->whereIn('status', ['rejected', 'manager_rejected']);
+            } else {
+                $query->where('status', $request->status);
+            }
+        }
         if ($request->has('employee_id') && $request->employee_id !== '') $query->where('employee_id', $request->employee_id);
         if ($request->has('leave_type') && $request->leave_type !== '') $query->where('leave_type', $request->leave_type);
         if ($request->has('department_id') && $request->department_id !== '') {
@@ -309,12 +317,9 @@ class HrLeaveController extends Controller
 
         return response()->json([
             'pending'          => (clone $base)->where('status', 'pending')->count(),
-            'manager_approved' => (clone $base)->where(function ($q) {
-                $q->whereIn('status', ['manager_approved', 'approved'])
-                  ->orWhereNotNull('manager_approved_at');
-            })->where('status', '!=', 'manager_rejected')->count(),
-            'awaiting_hr'      => (clone $base)->where('status', 'manager_approved')->count(),
-            'approved'         => (clone $base)->where('status', 'approved')->count(),
+            'manager_approved' => (clone $base)->whereIn('status', ['approved', 'manager_approved'])->count(),
+            'awaiting_hr'      => 0,
+            'approved'         => (clone $base)->whereIn('status', ['approved', 'manager_approved'])->count(),
             'rejected'         => (clone $base)->whereIn('status', ['rejected', 'manager_rejected'])->count(),
             'total_this_month' => (clone $base)->whereMonth('created_at', $month)->count(),
             'by_type'          => (clone $base)->whereIn('status', ['approved', 'pending', 'manager_approved'])
@@ -333,13 +338,12 @@ class HrLeaveController extends Controller
         }
 
         $pendingCount = HrLeave::where('status', 'pending')->count();
-        $mgrApprovedCount = HrLeave::where('status', 'manager_approved')->count();
 
         return response()->json([
             'pending'           => $pendingCount,
-            'manager_approved'  => $mgrApprovedCount,
+            'manager_approved'  => 0,
             'super_admin_count' => $pendingCount,
-            'hr_admin_count'    => $mgrApprovedCount,
+            'hr_admin_count'    => 0,
         ]);
     }
 
@@ -380,59 +384,49 @@ class HrLeaveController extends Controller
         ]);
     }
 
-    // ── HR Admin / Manager: Approve / Reject ──────────────────────────────────
+    // ── GM / Approval Manager: Final Approve / Reject (Single-Stage) ──────────
     public function updateStatus(Request $request, $id)
     {
         $user = $request->user();
-        
+
         $isManager = $user->hasRole('super_admin') || self::isLeaveApprovalManager($user);
-        $isHR = $user->hasRole('solar_hr_admin');
-        
-        if (!$isManager && !$isHR) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+
+        if (!$isManager) {
+            return response()->json(['message' => 'Unauthorized. GM / Approval Manager authorization is required.'], 403);
         }
 
         $validated = $request->validate([
-            'status'   => 'required|in:manager_approved,manager_rejected,approved,rejected',
-            'notes'    => 'nullable|string', // can be manager_notes or hr_notes
+            'status' => 'required|in:manager_approved,manager_rejected,approved,rejected',
+            'notes'  => 'nullable|string',
         ]);
 
         $leave = HrLeave::findOrFail($id);
-        
-        $updateData = ['status' => $validated['status']];
-        
-        if (str_starts_with($validated['status'], 'manager_')) {
-            if (!$isManager) return response()->json(['message' => 'Unauthorized for manager approval'], 403);
-            $updateData['manager_approved_by'] = $user->id;
-            $updateData['manager_approved_at'] = Carbon::now();
-            if (!empty($validated['notes'])) {
-                $updateData['manager_notes'] = $validated['notes'];
-            }
-        } else {
-            if (!$isHR) return response()->json(['message' => 'Unauthorized for HR finalization'], 403);
-            if ($leave->status !== 'manager_approved') {
-                return response()->json([
-                    'message' => 'Manager approval is required before HR can approve or reject this leave request.',
-                ], 422);
-            }
-            $updateData['approved_by'] = $user->id;
-            if (!empty($validated['notes'])) {
-                $updateData['hr_notes'] = $validated['notes'];
-            }
+
+        if (!in_array($leave->status, ['pending', 'manager_approved'], true)) {
+            return response()->json(['message' => 'This leave request has already been finalized.'], 422);
+        }
+
+        $isApproved  = in_array($validated['status'], ['approved', 'manager_approved'], true);
+        $finalStatus = $isApproved ? 'approved' : 'rejected';
+
+        $updateData = [
+            'status'              => $finalStatus,
+            'manager_approved_by' => $user->id,
+            'manager_approved_at' => Carbon::now(),
+            'approved_by'         => $user->id,
+        ];
+
+        if (!empty($validated['notes'])) {
+            $updateData['manager_notes'] = $validated['notes'];
         }
 
         $leave->update($updateData);
 
         try {
             $emp = $leave->employee;
-            $statusLabels = [
-                'manager_approved' => ['title' => 'Leave Manager Approved', 'msg' => "Manager approved {$emp?->full_name}'s leave request. Ready for HR final approval.", 'sev' => 'info'],
-                'manager_rejected' => ['title' => 'Leave Manager Rejected', 'msg' => "Manager rejected {$emp?->full_name}'s leave request.", 'sev' => 'danger'],
-                'approved'         => ['title' => 'Leave Approved by HR', 'msg' => "HR approved {$emp?->full_name}'s leave request.", 'sev' => 'success'],
-                'rejected'         => ['title' => 'Leave Rejected by HR', 'msg' => "HR rejected {$emp?->full_name}'s leave request.", 'sev' => 'danger'],
-            ];
-
-            $info = $statusLabels[$validated['status']] ?? ['title' => 'Leave Status Updated', 'msg' => "Leave status updated to {$validated['status']}", 'sev' => 'info'];
+            $info = $isApproved
+                ? ['title' => 'Leave Approved', 'msg' => "{$user->name} approved {$emp?->full_name}'s leave request.", 'sev' => 'success']
+                : ['title' => 'Leave Rejected', 'msg' => "{$user->name} rejected {$emp?->full_name}'s leave request.", 'sev' => 'danger'];
 
             $adminUsers = \App\Models\User::where(function($q) {
                 $q->whereIn('role', ['super_admin', 'solar_hr_admin'])
@@ -452,13 +446,9 @@ class HrLeaveController extends Controller
             }
 
             if ($emp && $emp->user) {
-                $empMsg = match($validated['status']) {
-                    'manager_approved' => 'Your leave request has been approved by Manager and forwarded to HR.',
-                    'manager_rejected' => 'Your leave request has been rejected by Manager.',
-                    'approved'         => 'Your leave request has been officially approved by HR!',
-                    'rejected'         => 'Your leave request has been rejected by HR.',
-                    default            => "Your leave request status is now {$validated['status']}.",
-                };
+                $empMsg = $isApproved
+                    ? 'Your leave request has been approved!'
+                    : 'Your leave request has been rejected.' . (!empty($validated['notes']) ? " Note: {$validated['notes']}" : '');
 
                 $emp->user->notify(new \App\Notifications\HrNotification([
                     'division'   => 'hr',
@@ -474,6 +464,6 @@ class HrLeaveController extends Controller
             \Illuminate\Support\Facades\Log::error('HR Notification error on status update: ' . $e->getMessage());
         }
 
-        return response()->json(['message' => "Leave status updated to {$validated['status']}", 'data' => $leave]);
+        return response()->json(['message' => "Leave request {$finalStatus} successfully.", 'data' => $leave]);
     }
 }
