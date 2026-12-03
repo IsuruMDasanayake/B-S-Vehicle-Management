@@ -86,7 +86,7 @@ class SolarProjectController extends Controller
 
     public function show(SolarProject $project)
     {
-        $project->load(['site', 'sections.uploadBatches.images', 'projectTables']);
+        $project->load(['site', 'sections.uploadBatches.images', 'sections.uploadBatches.uploadLink:id,name,contact_name', 'projectTables']);
         return response()->json($project);
     }
 
@@ -144,7 +144,7 @@ class SolarProjectController extends Controller
             DB::commit();
             
             // Re-fetch project to return updated sections
-            $project->load(['site', 'sections.uploadBatches.images', 'projectTables']);
+            $project->load(['site', 'sections.uploadBatches.images', 'sections.uploadBatches.uploadLink:id,name,contact_name', 'projectTables']);
             
             return response()->json([
                 'message' => 'Milestone added successfully',

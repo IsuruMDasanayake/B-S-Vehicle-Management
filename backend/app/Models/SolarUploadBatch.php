@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SolarUploadBatch extends Model
 {
     protected $fillable = [
-        'solar_section_id', 'sub_section', 'checklist_rule', 'phase', 'table_number', 'quantity_done',
+        'solar_section_id', 'solar_upload_link_id', 'sub_section', 'checklist_rule', 'phase', 'table_number', 'quantity_done',
         'work_date', 'work_time', 'participants', 'uploaded_by', 'programme',
         'weather', 'has_issue', 'issue_description',
     ];
@@ -23,6 +23,11 @@ class SolarUploadBatch extends Model
     public function section(): BelongsTo
     {
         return $this->belongsTo(SolarSection::class, 'solar_section_id');
+    }
+
+    public function uploadLink(): BelongsTo
+    {
+        return $this->belongsTo(SolarUploadLink::class, 'solar_upload_link_id');
     }
 
     public function images(): HasMany

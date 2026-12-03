@@ -4,23 +4,42 @@ namespace App\Http\Controllers\Api\Solar;
 
 use App\Http\Controllers\Controller;
 use App\Models\SolarSite;
+use App\Models\SolarUploadLink;
 use App\Notifications\SiteSupervisorNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class SolarSiteNotificationController extends Controller
 {
+    private function resolveNotifiable(string $token)
+    {
+        $site = SolarSite::where('supervisor_token', $token)
+            ->where('is_active', true)
+            ->first();
+        if ($site) {
+            return $site;
+        }
+
+        $link = SolarUploadLink::where('token', $token)
+            ->where('is_active', true)
+            ->whereHas('site', fn($q) => $q->where('is_active', true))
+            ->first();
+        if ($link) {
+            return $link;
+        }
+
+        abort(404, 'Invalid or expired upload link.');
+    }
+
     /**
-     * Get unread notifications for a site by token.
+     * Get unread notifications for a site or sub-contractor link by token.
      */
     public function index(Request $request, $token)
     {
-        $site = SolarSite::where('supervisor_token', $token)
-                         ->where('is_active', true)
-                         ->firstOrFail();
+        $notifiable = $this->resolveNotifiable($token);
 
         return response()->json([
-            'data' => $site->notifications()->limit(20)->get()
+            'data' => $notifiable->notifications()->limit(20)->get()
         ]);
     }
 
@@ -29,11 +48,9 @@ class SolarSiteNotificationController extends Controller
      */
     public function markAsRead(Request $request, $token, $notificationId)
     {
-        $site = SolarSite::where('supervisor_token', $token)
-                         ->where('is_active', true)
-                         ->firstOrFail();
+        $notifiable = $this->resolveNotifiable($token);
 
-        $notification = $site->notifications()->findOrFail($notificationId);
+        $notification = $notifiable->notifications()->findOrFail($notificationId);
         $notification->markAsRead();
 
         return response()->json([

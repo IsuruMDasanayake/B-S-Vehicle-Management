@@ -26,4 +26,9 @@ class SolarSite extends Model
     {
         return $this->hasMany(SolarProject::class);
     }
+
+    public function uploadLinks(): HasMany
+    {
+        return $this->hasMany(SolarUploadLink::class, 'solar_site_id');
+    }
 }

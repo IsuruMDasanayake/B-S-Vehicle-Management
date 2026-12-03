@@ -108,6 +108,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::apiResource('sites', \App\Http\Controllers\Api\Solar\SolarSiteController::class);
         Route::post('sites/{solarSite}/regenerate-token', [\App\Http\Controllers\Api\Solar\SolarSiteController::class, 'regenerateToken']);
 
+        // Sub-Contractor Upload Links (Project-Scoped)
+        Route::apiResource('upload-links', \App\Http\Controllers\Api\Solar\SolarUploadLinkController::class);
+        Route::post('upload-links/{uploadLink}/regenerate-token', [\App\Http\Controllers\Api\Solar\SolarUploadLinkController::class, 'regenerateToken']);
+
         // Notifications
         Route::get('notifications/history', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'history']);
         Route::post('notifications/send', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'sendManual']);
@@ -319,6 +323,7 @@ Route::prefix('upload')->group(function () {
     Route::delete('{token}/daily-updates/{updateId}', [\App\Http\Controllers\Api\Solar\SolarUploadController::class, 'deleteDailyUpdate']);
     Route::put('{token}/batches/{batchId}', [\App\Http\Controllers\Api\Solar\SolarUploadController::class, 'updateBatch']);
     Route::post('{token}/batches/{batchId}/images', [\App\Http\Controllers\Api\Solar\SolarUploadController::class, 'addImages']);
+    Route::patch('{token}/images/{imageId}/rule', [\App\Http\Controllers\Api\Solar\SolarUploadController::class, 'updateImageRule']);
     Route::delete('{token}/images/{imageId}', [\App\Http\Controllers\Api\Solar\SolarUploadController::class, 'deleteImage']);
     Route::get('{token}/notifications', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'index']);
     Route::patch('{token}/notifications/{notificationId}/read', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'markAsRead']);
