@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api\Solar;
 
 use App\Http\Controllers\Controller;
+use App\Models\SolarSection;
 use App\Models\SolarSite;
 use App\Models\SolarUploadBatch;
+use App\Models\SolarUploadLink;
 use App\Models\SolarImage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -16,37 +18,104 @@ use Illuminate\Support\Facades\Notification;
 class SolarUploadController extends Controller
 {
     /**
-     * Get site data for the upload page (public, no auth)
+     * Resolve an upload token into either a Site Supervisor (Daily Updates only)
+     * or a Sub-Contractor link (Milestones only, strictly scoped to assigned projects & own batches).
      */
-    public function getSiteData(string $token)
+    private function resolveTokenContext(string $token): ?array
     {
         $site = SolarSite::where('supervisor_token', $token)
             ->where('is_active', true)
-            ->with(['projects' => function ($q) {
-                $q->where('status', 'active')
-                  ->with(['sections' => fn($q) => $q->orderBy('sort_order'), 'projectTables' => fn($q) => $q->orderBy('table_number')]);
-            }])
             ->first();
 
-        if (!$site) {
+        if ($site) {
+            return [
+                'mode'                => 'site_supervisor',
+                'site'                => $site,
+                'upload_link'         => null,
+                'allowed_project_ids' => [],
+            ];
+        }
+
+        $link = SolarUploadLink::where('token', $token)
+            ->where('is_active', true)
+            ->with(['site', 'projects:id'])
+            ->first();
+
+        if ($link && $link->site && $link->site->is_active) {
+            return [
+                'mode'                => 'subcontractor',
+                'site'                => $link->site,
+                'upload_link'         => $link,
+                'allowed_project_ids' => $link->projects->pluck('id')->map(fn($id) => (int) $id)->all(),
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Get site / sub-contractor data for the upload page (public, no auth)
+     */
+    public function getSiteData(string $token)
+    {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
 
+        $site = $ctx['site'];
+
+        if ($ctx['mode'] === 'site_supervisor') {
+            return response()->json([
+                'mode'        => 'site_supervisor',
+                'site'        => $site->only(['id', 'name', 'location']),
+                'upload_link' => null,
+                'projects'    => [],
+                'permissions' => [
+                    'milestones'    => false,
+                    'daily_updates' => true,
+                ],
+            ]);
+        }
+
+        $link = $ctx['upload_link'];
+        $projects = $link->projects()
+            ->where('status', 'active')
+            ->with([
+                'sections'      => fn($q) => $q->orderBy('sort_order'),
+                'projectTables' => fn($q) => $q->orderBy('table_number'),
+            ])
+            ->orderBy('name')
+            ->get();
+
         return response()->json([
-            'site'     => $site->only(['id', 'name', 'location']),
-            'projects' => $site->projects,
+            'mode'        => 'subcontractor',
+            'site'        => $site->only(['id', 'name', 'location']),
+            'upload_link' => $link->only(['id', 'name', 'contact_name', 'contact_phone']),
+            'projects'    => $projects,
+            'permissions' => [
+                'milestones'    => true,
+                'daily_updates' => false,
+            ],
         ]);
     }
 
     /**
-     * Submit a batch of images with field report (public, no auth)
+     * Submit a batch of images with field report (Sub-Contractor link only)
      */
     public function submit(Request $request, string $token)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+
+        if ($ctx['mode'] !== 'subcontractor') {
+            return response()->json(['message' => 'Milestone uploads are only available via Sub-Contractor links.'], 403);
+        }
+
+        $site = $ctx['site'];
+        $link = $ctx['upload_link'];
 
         $request->validate([
             'solar_section_id'  => 'required|exists:solar_sections,id',
@@ -69,22 +138,29 @@ class SolarUploadController extends Controller
             'uploaded_by'       => 'nullable|string|max:255',
         ]);
 
-        // Create the batch record
+        // Strictly verify the section belongs to one of this sub-contractor's assigned projects
+        $section = SolarSection::with('project')->findOrFail($request->solar_section_id);
+        if (!in_array((int) $section->solar_project_id, $ctx['allowed_project_ids'], true)) {
+            return response()->json(['message' => 'Unauthorized: this project is not assigned to your upload link.'], 403);
+        }
+
+        // Create the batch record scoped to this upload link
         $batch = SolarUploadBatch::create([
-            'solar_section_id'  => $request->solar_section_id,
-            'sub_section'       => $request->sub_section,
-            'checklist_rule'    => $request->checklist_rule,
-            'phase'             => $request->phase ?? 'general',
-            'table_number'      => $request->table_number,
-            'quantity_done'     => $request->quantity_done,
-            'work_date'         => $request->work_date,
-            'work_time'         => $request->work_time,
-            'participants'      => $request->participants,
-            'programme'         => $request->programme,
-            'weather'           => $request->weather,
-            'has_issue'         => $request->has_issue ?? false,
-            'issue_description' => $request->issue_description,
-            'uploaded_by'       => $request->uploaded_by,
+            'solar_section_id'     => $request->solar_section_id,
+            'solar_upload_link_id' => $link->id,
+            'sub_section'          => $request->sub_section,
+            'checklist_rule'       => $request->checklist_rule,
+            'phase'                => $request->phase ?? 'general',
+            'table_number'         => $request->table_number,
+            'quantity_done'        => $request->quantity_done,
+            'work_date'            => $request->work_date,
+            'work_time'            => $request->work_time,
+            'participants'         => $request->participants,
+            'programme'            => $request->programme,
+            'weather'              => $request->weather,
+            'has_issue'            => $request->has_issue ?? false,
+            'issue_description'    => $request->issue_description,
+            'uploaded_by'          => $request->uploaded_by ?: $link->name,
         ]);
 
         $savedImages = [];
@@ -131,11 +207,12 @@ class SolarUploadController extends Controller
         // Notify admins
         $admins = User::role(['super_admin', 'solar_admin'])->get();
         if ($admins->isNotEmpty()) {
+            $submitter = $batch->uploaded_by ? "{$batch->uploaded_by} ({$link->name})" : $link->name;
             Notification::send($admins, new SupervisorUpdateNotification(
-                "New Site Update (Batch)",
-                "A new field report has been uploaded by {$batch->uploaded_by} at {$site->name}.",
+                "New Milestone Update ({$link->name})",
+                "A new milestone report for {$section->project?->name} - {$section->name} was uploaded by {$submitter} at {$site->name}.",
                 $site->id,
-                $batch->section->solar_project_id ?? null,
+                $section->solar_project_id ?? null,
                 'info',
                 'batch',
                 $batch->id
@@ -150,47 +227,57 @@ class SolarUploadController extends Controller
     }
 
     /**
-     * Get recent upload history for this site (public, no auth)
+     * Get recent upload history strictly isolated by token mode & link
      */
     public function history(Request $request, string $token)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
 
-        $batches = SolarUploadBatch::whereHas('section', function ($q) use ($site) {
-            $q->whereHas('project', function ($q2) use ($site) {
-                $q2->where('solar_site_id', $site->id);
-            });
-        })
-        ->with(['section.project', 'images'])
-        ->withCount('images')
-        ->orderByDesc('created_at')
-        ->take(50)
-        ->get();
+        if ($ctx['mode'] === 'site_supervisor') {
+            $site = $ctx['site'];
+            $dailyUpdates = \App\Models\SolarDailyUpdate::where('solar_site_id', $site->id)
+                ->with('images', 'site')
+                ->orderByDesc('created_at')
+                ->take(50)
+                ->get();
 
-        $dailyUpdates = \App\Models\SolarDailyUpdate::where('solar_site_id', $site->id)
-        ->with('images', 'site')
-        ->orderByDesc('created_at')
-        ->take(50)
-        ->get();
+            return response()->json([
+                'batches'       => [],
+                'daily_updates' => $dailyUpdates,
+            ]);
+        }
+
+        // Sub-Contractor mode: ONLY batches uploaded via this specific link
+        $link = $ctx['upload_link'];
+        $batches = SolarUploadBatch::where('solar_upload_link_id', $link->id)
+            ->with(['section.project', 'images'])
+            ->withCount('images')
+            ->orderByDesc('created_at')
+            ->take(50)
+            ->get();
 
         return response()->json([
-            'batches' => $batches,
-            'daily_updates' => $dailyUpdates
+            'batches'       => $batches,
+            'daily_updates' => [],
         ]);
     }
 
     /**
-     * Submit a daily update (public, token auth)
+     * Submit a daily update (Site Supervisor link only)
      */
     public function submitDailyUpdate(Request $request, string $token)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'site_supervisor') {
+            return response()->json(['message' => 'Daily updates are only available for Site Supervisors.'], 403);
+        }
+        $site = $ctx['site'];
 
         $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
             'report_date'  => 'required|date',
@@ -259,10 +346,14 @@ class SolarUploadController extends Controller
      */
     public function updateDailyUpdate(Request $request, string $token, $updateId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'site_supervisor') {
+            return response()->json(['message' => 'Daily updates are only available for Site Supervisors.'], 403);
+        }
+        $site = $ctx['site'];
 
         $update = \App\Models\SolarDailyUpdate::where('solar_site_id', $site->id)->find($updateId);
 
@@ -304,14 +395,17 @@ class SolarUploadController extends Controller
      */
     public function updateBatch(Request $request, string $token, $batchId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'subcontractor') {
+            return response()->json(['message' => 'Milestone edits are only available via Sub-Contractor links.'], 403);
+        }
+        $site = $ctx['site'];
+        $link = $ctx['upload_link'];
 
-        $batch = SolarUploadBatch::whereHas('section.project', function($q) use ($site) {
-            $q->where('solar_site_id', $site->id);
-        })->find($batchId);
+        $batch = SolarUploadBatch::where('solar_upload_link_id', $link->id)->find($batchId);
 
         if (!$batch) {
             return response()->json(['message' => 'Batch not found.'], 404);
@@ -355,14 +449,17 @@ class SolarUploadController extends Controller
      */
     public function addImages(Request $request, string $token, $batchId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'subcontractor') {
+            return response()->json(['message' => 'Milestone image uploads are only available via Sub-Contractor links.'], 403);
+        }
+        $site = $ctx['site'];
+        $link = $ctx['upload_link'];
 
-        $batch = SolarUploadBatch::whereHas('section.project', function($q) use ($site) {
-            $q->where('solar_site_id', $site->id);
-        })->find($batchId);
+        $batch = SolarUploadBatch::where('solar_upload_link_id', $link->id)->find($batchId);
 
         if (!$batch) {
             return response()->json(['message' => 'Batch not found.'], 404);
@@ -419,13 +516,17 @@ class SolarUploadController extends Controller
      */
     public function deleteImage(Request $request, string $token, $imageId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'subcontractor') {
+            return response()->json(['message' => 'Milestone image edits are only available via Sub-Contractor links.'], 403);
+        }
+        $link = $ctx['upload_link'];
 
-        $image = SolarImage::whereHas('batch.section.project', function($q) use ($site) {
-            $q->where('solar_site_id', $site->id);
+        $image = SolarImage::whereHas('batch', function($q) use ($link) {
+            $q->where('solar_upload_link_id', $link->id);
         })->find($imageId);
 
         if (!$image) {
@@ -446,10 +547,14 @@ class SolarUploadController extends Controller
      */
     public function addDailyUpdateImages(Request $request, string $token, $updateId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'site_supervisor') {
+            return response()->json(['message' => 'Daily updates are only available for Site Supervisors.'], 403);
+        }
+        $site = $ctx['site'];
 
         $update = \App\Models\SolarDailyUpdate::where('solar_site_id', $site->id)->find($updateId);
 
@@ -491,10 +596,14 @@ class SolarUploadController extends Controller
      */
     public function deleteDailyUpdateImage(Request $request, string $token, $imageId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'site_supervisor') {
+            return response()->json(['message' => 'Daily updates are only available for Site Supervisors.'], 403);
+        }
+        $site = $ctx['site'];
 
         $image = \App\Models\SolarDailyUpdateImage::whereHas('dailyUpdate', function($q) use ($site) {
             $q->where('solar_site_id', $site->id);
@@ -518,10 +627,14 @@ class SolarUploadController extends Controller
      */
     public function deleteDailyUpdate(Request $request, string $token, $updateId)
     {
-        $site = SolarSite::where('supervisor_token', $token)->where('is_active', true)->first();
-        if (!$site) {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
             return response()->json(['message' => 'Invalid or expired upload link.'], 404);
         }
+        if ($ctx['mode'] !== 'site_supervisor') {
+            return response()->json(['message' => 'Daily updates are only available for Site Supervisors.'], 403);
+        }
+        $site = $ctx['site'];
 
         $update = \App\Models\SolarDailyUpdate::where('solar_site_id', $site->id)->find($updateId);
 

@@ -108,6 +108,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::apiResource('sites', \App\Http\Controllers\Api\Solar\SolarSiteController::class);
         Route::post('sites/{solarSite}/regenerate-token', [\App\Http\Controllers\Api\Solar\SolarSiteController::class, 'regenerateToken']);
 
+        // Sub-Contractor Upload Links (Project-Scoped)
+        Route::apiResource('upload-links', \App\Http\Controllers\Api\Solar\SolarUploadLinkController::class);
+        Route::post('upload-links/{uploadLink}/regenerate-token', [\App\Http\Controllers\Api\Solar\SolarUploadLinkController::class, 'regenerateToken']);
+
         // Notifications
         Route::get('notifications/history', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'history']);
         Route::post('notifications/send', [\App\Http\Controllers\Api\Solar\SolarSiteNotificationController::class, 'sendManual']);

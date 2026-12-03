@@ -11,7 +11,7 @@ const SupervisorUpload = () => {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [activeTab, setActiveTab] = useState('upload'); // 'upload' | 'daily_update' | 'history'
+  const [activeTab, setActiveTab] = useState(null); // 'upload' | 'daily_update' | 'history'
   const [history, setHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [editingBatch, setEditingBatch] = useState(null);
@@ -65,6 +65,18 @@ const SupervisorUpload = () => {
       try {
         const { data } = await api.get(`/upload/${token}`);
         setSiteData(data);
+        const mode = data?.mode || 'site_supervisor';
+        setActiveTab(prev => {
+          if (prev === 'history') return 'history';
+          return mode === 'subcontractor' ? 'upload' : 'daily_update';
+        });
+        if (mode === 'subcontractor') {
+          setFormData(prev => ({
+            ...prev,
+            solar_project_id: data.projects?.length === 1 ? String(data.projects[0].id) : prev.solar_project_id,
+            uploaded_by: prev.uploaded_by || data.upload_link?.contact_name || '',
+          }));
+        }
       } catch (error) {
         toast.error('Invalid or expired upload link.');
       } finally {
@@ -73,6 +85,9 @@ const SupervisorUpload = () => {
     };
     fetchSiteData();
     fetchNotifications();
+  }, [token]);
+
+  useEffect(() => {
     if (activeTab === 'history') {
       fetchHistory();
     }
@@ -556,17 +571,36 @@ const SupervisorUpload = () => {
     </div>
   );
 
+  const isSubcontractor = siteData?.mode === 'subcontractor';
+  const isSiteSupervisor = siteData?.mode === 'site_supervisor';
+
   return (
     <div style={{ maxWidth: '600px', margin: '0 auto', background: '#f8fafc', minHeight: '100vh' }}>
       {/* Mobile-first Header */}
       <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, zIndex: 10 }}>
         <div style={{ padding: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-              <div style={{ fontSize: '1.5rem' }}>📍</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.35rem' }}>
+              <div style={{ fontSize: '1.5rem' }}>{isSubcontractor ? '🏗️' : '📍'}</div>
               <h1 style={{ fontSize: '1.2rem', margin: 0 }}>{siteData.site.name}</h1>
             </div>
-            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>Field Update Portal</p>
+            {isSubcontractor ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.55rem', borderRadius: '999px', background: 'rgba(2,132,199,0.12)', color: '#0284c7' }}>
+                  Sub-Contractor
+                </span>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem', fontWeight: 600 }}>
+                  {siteData.upload_link?.name}
+                </span>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.55rem', borderRadius: '999px', background: 'rgba(5,150,105,0.12)', color: '#059669' }}>
+                  Site Supervisor
+                </span>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>Daily Site Update Portal</span>
+              </div>
+            )}
           </div>
           
           <div style={{ position: 'relative' }}>
@@ -621,20 +655,24 @@ const SupervisorUpload = () => {
           </div>
         </div>
         <div style={{ display: 'flex' }}>
+          {isSubcontractor && (
+            <button 
+              onClick={() => { setActiveTab('upload'); setEditingBatch(null); setEditingDailyUpdate(null); }}
+              style={{ flex: 1, padding: '1rem', background: activeTab === 'upload' ? 'transparent' : 'var(--surface-2)', border: 'none', borderBottom: activeTab === 'upload' ? '3px solid var(--primary)' : '3px solid transparent', fontWeight: activeTab === 'upload' ? 600 : 500, color: activeTab === 'upload' ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer' }}
+            >
+              Milestone Upload
+            </button>
+          )}
+          {isSiteSupervisor && (
+            <button 
+              onClick={() => { setActiveTab('daily_update'); setEditingBatch(null); setEditingDailyUpdate(null); }}
+              style={{ flex: 1, padding: '1rem', background: activeTab === 'daily_update' ? 'transparent' : 'var(--surface-2)', border: 'none', borderBottom: activeTab === 'daily_update' ? '3px solid #059669' : '3px solid transparent', fontWeight: activeTab === 'daily_update' ? 600 : 500, color: activeTab === 'daily_update' ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer' }}
+            >
+              Daily Update
+            </button>
+          )}
           <button 
-            onClick={() => { setActiveTab('upload'); setEditingBatch(null); }}
-            style={{ flex: 1, padding: '1rem', background: activeTab === 'upload' ? 'transparent' : 'var(--surface-2)', border: 'none', borderBottom: activeTab === 'upload' ? '3px solid var(--primary)' : '3px solid transparent', fontWeight: activeTab === 'upload' ? 600 : 500, color: activeTab === 'upload' ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer' }}
-          >
-            Milestone Upload
-          </button>
-          <button 
-            onClick={() => { setActiveTab('daily_update'); setEditingBatch(null); }}
-            style={{ flex: 1, padding: '1rem', background: activeTab === 'daily_update' ? 'transparent' : 'var(--surface-2)', border: 'none', borderBottom: activeTab === 'daily_update' ? '3px solid var(--primary)' : '3px solid transparent', fontWeight: activeTab === 'daily_update' ? 600 : 500, color: activeTab === 'daily_update' ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer' }}
-          >
-            Daily Update
-          </button>
-          <button 
-            onClick={() => { setActiveTab('history'); setEditingBatch(null); }}
+            onClick={() => { setActiveTab('history'); setEditingBatch(null); setEditingDailyUpdate(null); }}
             style={{ flex: 1, padding: '1rem', background: activeTab === 'history' ? 'transparent' : 'var(--surface-2)', border: 'none', borderBottom: activeTab === 'history' ? '3px solid var(--primary)' : '3px solid transparent', fontWeight: activeTab === 'history' ? 600 : 500, color: activeTab === 'history' ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer' }}
           >
             History
@@ -642,7 +680,7 @@ const SupervisorUpload = () => {
         </div>
       </div>
 
-      {activeTab === 'upload' && !editingBatch && !editingDailyUpdate && (
+      {isSubcontractor && activeTab === 'upload' && !editingBatch && !editingDailyUpdate && (
         <form onSubmit={handleSubmit} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {/* Project & Milestone Selection */}
         <div className="card" style={{ padding: '1.25rem' }}>
@@ -1048,7 +1086,7 @@ const SupervisorUpload = () => {
       </form>
       )}
 
-      {activeTab === 'daily_update' && !editingBatch && !editingDailyUpdate && (
+      {isSiteSupervisor && activeTab === 'daily_update' && !editingBatch && !editingDailyUpdate && (
         <form onSubmit={handleDailySubmit} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           <div className="card" style={{ padding: '1.25rem' }}>
             <h3 style={{ marginTop: 0, fontSize: '1.1rem', marginBottom: '0.5rem' }}>Site Details</h3>

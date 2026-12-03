@@ -19,11 +19,12 @@ class SolarImageController extends Controller
         $solarImage->update($validated);
 
         if ($validated['is_flagged']) {
-            $site = $solarImage->batch->section->project->site ?? null;
-            if ($site) {
+            $batch = $solarImage->batch()->with(['uploadLink', 'section.project.site'])->first();
+            $target = $batch?->uploadLink ?? $batch?->section?->project?->site ?? null;
+            if ($target) {
                 $reason = $validated['flag_reason'] ?? 'Please check this image.';
-                $message = "An image in " . ($solarImage->batch->section->name ?? 'a milestone') . " has been flagged. Reason: {$reason}";
-                $site->notify(new SiteSupervisorNotification(
+                $message = "An image in " . ($batch->section->name ?? 'a milestone') . " has been flagged. Reason: {$reason}";
+                $target->notify(new SiteSupervisorNotification(
                     'Image Flagged',
                     $message,
                     'warning',

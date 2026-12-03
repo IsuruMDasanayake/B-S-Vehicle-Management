@@ -1007,6 +1007,11 @@ const SolarProjectDetail = () => {
                                                   )}
                                                 </div>
                                                 <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)', display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+                                                  {batch.upload_link?.name && (
+                                                    <span style={{ background: 'rgba(2,132,199,0.1)', color: '#0284c7', padding: '0.1rem 0.5rem', borderRadius: '999px', fontWeight: 700, fontSize: '0.78rem' }}>
+                                                      🏗️ Sub-Contractor: {batch.upload_link.name}
+                                                    </span>
+                                                  )}
                                                   {batch.participants && <span>👷 {batch.participants}</span>}
                                                   {batch.uploaded_by && <span>👤 Uploaded By: {batch.uploaded_by}</span>}
                                                   {batch.weather && <span>🌤️ {batch.weather}</span>}
