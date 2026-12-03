@@ -457,7 +457,7 @@ class HrAppraisalController extends Controller
         $month = $request->get('month', Carbon::now()->format('Y-m'));
 
         $empQuery = HrEmployee::with(['department', 'designation', 'manager.designation'])
-            ->where('status', 'active')
+            ->whereIn('status', ['active', 'probation', 'on_leave'])
             ->orderBy('full_name');
 
         // Line Managers who are NOT HR and NOT Approval Managers only see employees who report to them
