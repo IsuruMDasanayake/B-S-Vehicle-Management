@@ -18,6 +18,8 @@ const SupervisorUpload = () => {
   const [editingDailyUpdate, setEditingDailyUpdate] = useState(null);
   const [editDailyUpdateData, setEditDailyUpdateData] = useState({});
   const [uploadingMore, setUploadingMore] = useState(false);
+  const [uploadingRule, setUploadingRule] = useState(null);
+  const [movingImageId, setMovingImageId] = useState(null);
   const [selectedImage, setSelectedImage] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -470,18 +472,27 @@ const SupervisorUpload = () => {
     }
   };
 
-  const handleAddMoreImages = async (e) => {
+  const handleAddMoreImages = async (e, targetRule = null) => {
     const files = Array.from(e.target.files);
     if (!files.length) return;
     
-    if ((editingBatch.images?.length || 0) + files.length > 30) {
-      toast.error('Maximum 30 images allowed per batch.');
+    if ((editingBatch.images?.length || 0) + files.length > 50) {
+      toast.error('Maximum 50 images allowed per batch.');
       return;
     }
 
     setUploadingMore(true);
+    setUploadingRule(targetRule ?? '__general__');
     const fd = new FormData();
-    files.forEach(file => fd.append('images[]', file));
+    files.forEach(file => {
+      fd.append('images[]', file);
+      if (targetRule) {
+        fd.append('image_rules[]', targetRule);
+      }
+    });
+    if (targetRule) {
+      fd.append('checklist_rule', targetRule);
+    }
 
     try {
       const { data } = await api.post(`/upload/${token}/batches/${editingBatch.id}/images`, fd, {
@@ -493,7 +504,7 @@ const SupervisorUpload = () => {
       setEditingBatch(prev => ({
         ...prev,
         images: [...(prev.images || []), ...data.images],
-        images_count: prev.images_count + data.images.length
+        images_count: (prev.images_count || 0) + data.images.length
       }));
       // Reset input
       e.target.value = null;
@@ -502,6 +513,28 @@ const SupervisorUpload = () => {
       toast.error('Failed to upload images');
     } finally {
       setUploadingMore(false);
+      setUploadingRule(null);
+    }
+  };
+
+  const handleMoveImageRule = async (imageId, newRule) => {
+    setMovingImageId(imageId);
+    try {
+      const { data } = await api.patch(`/upload/${token}/images/${imageId}/rule`, {
+        checklist_rule: newRule || null,
+      });
+      setEditingBatch(prev => ({
+        ...prev,
+        images: (prev.images || []).map(img =>
+          img.id === imageId ? { ...img, checklist_rule: data.image?.checklist_rule ?? (newRule || null) } : img
+        ),
+      }));
+      toast.success(newRule ? 'Image moved to rule' : 'Image moved to additional photos');
+      fetchHistory();
+    } catch {
+      toast.error('Failed to move image');
+    } finally {
+      setMovingImageId(null);
     }
   };
 
@@ -1269,50 +1302,222 @@ const SupervisorUpload = () => {
         <form onSubmit={handleUpdateBatch} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           
           {/* Images Section */}
-          <div className="card" style={{ padding: '1.25rem' }}>
-            <h3 style={{ marginTop: 0, fontSize: '1.1rem', marginBottom: '1rem' }}>Manage Images</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-              {editingBatch.images?.map(img => (
-                <div key={img.id} style={{ position: 'relative', aspectRatio: '1', borderRadius: 'var(--radius)', overflow: 'hidden', border: img.is_flagged ? '3px solid #ef4444' : '1px solid var(--border)' }}>
-                  <img 
-                    src={img.image_url} 
-                    alt="Upload" 
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }} 
+          {(() => {
+            const editRules = getSectionChecklistRules(editingBatch.section);
+            const hasRules = editRules.length > 0;
+            const batchImages = editingBatch.images || [];
+            const generalImages = hasRules
+              ? batchImages.filter(img => !img.checklist_rule || !editRules.includes(img.checklist_rule))
+              : batchImages;
+
+            const renderEditImageTile = (img) => (
+              <div key={img.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                <div style={{ position: 'relative', aspectRatio: '1', borderRadius: 'var(--radius)', overflow: 'hidden', border: img.is_flagged ? '3px solid #ef4444' : '1px solid var(--border)' }}>
+                  <img
+                    src={img.image_url}
+                    alt={img.checklist_rule || 'Upload'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
                     onClick={() => setSelectedImage(img)}
                   />
                   {img.is_flagged && (
-                    <div 
+                    <div
                       title={img.flag_reason || 'Flagged by Admin'}
-                      style={{ position: 'absolute', top: '8px', left: '8px', background: '#ef4444', color: 'white', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: 'help' }}
+                      style={{ position: 'absolute', top: '4px', left: '4px', background: '#ef4444', color: 'white', padding: '1px 5px', borderRadius: '4px', fontSize: '9px', fontWeight: 'bold', cursor: 'help' }}
                     >
                       FLAGGED
                     </div>
                   )}
-                  <button 
+                  <button
                     type="button"
                     onClick={() => handleDeleteImage(img.id)}
-                    style={{ position: 'absolute', top: '4px', right: '4px', background: 'rgba(239, 68, 68, 0.9)', color: 'white', border: 'none', borderRadius: '50%', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                    style={{ position: 'absolute', top: '4px', right: '4px', background: 'rgba(239, 68, 68, 0.92)', color: 'white', border: 'none', borderRadius: '50%', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                    title="Delete image"
                   >
                     ✕
                   </button>
                 </div>
-              ))}
-            </div>
-            
-            <div className="form-group">
-              <label className="btn btn-outline" style={{ display: 'flex', justifyContent: 'center', cursor: 'pointer', opacity: uploadingMore ? 0.7 : 1 }}>
-                {uploadingMore ? 'Uploading...' : '📸 Add More Images'}
-                <input 
-                  type="file" 
-                  multiple 
-                  accept="image/jpeg,image/png,image/heic" 
-                  style={{ display: 'none' }}
-                  onChange={handleAddMoreImages}
-                  disabled={uploadingMore}
-                />
-              </label>
-            </div>
-          </div>
+                {hasRules && (
+                  <select
+                    value={editRules.includes(img.checklist_rule) ? img.checklist_rule : ''}
+                    onChange={(e) => handleMoveImageRule(img.id, e.target.value)}
+                    disabled={movingImageId === img.id}
+                    title="Move image to another rule"
+                    style={{
+                      width: '100%',
+                      fontSize: '0.68rem',
+                      padding: '0.2rem 0.25rem',
+                      borderRadius: '4px',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <option value="">Additional</option>
+                    {editRules.map((r, i) => (
+                      <option key={i} value={r}>
+                        {i + 1 < 10 ? `0${i + 1}` : i + 1}. {r.length > 22 ? r.slice(0, 22) + '…' : r}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            );
+
+            return (
+              <div className="card" style={{ padding: '1.25rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Manage Images</h3>
+                    {editingBatch.section?.name && (
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                        {editingBatch.section.project?.name ? `${editingBatch.section.project.name} · ` : ''}{editingBatch.section.name}
+                      </div>
+                    )}
+                  </div>
+                  {hasRules && (
+                    <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#0284c7', background: 'rgba(2, 132, 199, 0.1)', padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
+                      {editRules.length} Rule Placeholders
+                    </span>
+                  )}
+                </div>
+
+                {hasRules ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                    {editRules.map((rule, rIdx) => {
+                      const ruleImgs = batchImages.filter(img => img.checklist_rule === rule);
+                      const hasUploaded = ruleImgs.length > 0;
+                      const isRuleUploading = uploadingMore && uploadingRule === rule;
+
+                      return (
+                        <div
+                          key={rIdx}
+                          style={{
+                            background: hasUploaded ? 'rgba(34, 197, 94, 0.04)' : 'var(--surface-2)',
+                            border: hasUploaded ? '1px solid rgba(34, 197, 94, 0.35)' : '1px solid var(--border)',
+                            borderRadius: 'var(--radius)',
+                            padding: '0.85rem 1rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', marginBottom: hasUploaded ? '0.75rem' : 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', flex: 1 }}>
+                              <span style={{
+                                background: hasUploaded ? '#16a34a' : 'var(--primary)',
+                                color: 'white',
+                                fontWeight: 700,
+                                fontSize: '0.74rem',
+                                padding: '0.15rem 0.45rem',
+                                borderRadius: '4px',
+                                marginTop: '0.1rem',
+                                whiteSpace: 'nowrap',
+                              }}>
+                                {rIdx + 1 < 10 ? `0${rIdx + 1}` : rIdx + 1}
+                              </span>
+                              <div>
+                                <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text)' }}>
+                                  {rule}
+                                </div>
+                                <div style={{ fontSize: '0.74rem', color: hasUploaded ? '#15803d' : 'var(--text-muted)', marginTop: '0.15rem', fontWeight: hasUploaded ? 600 : 400 }}>
+                                  {hasUploaded ? `✓ ${ruleImgs.length} photo(s)` : 'Awaiting evidence photo'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <label style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              padding: '0.35rem 0.65rem',
+                              background: hasUploaded ? '#16a34a' : 'var(--primary)',
+                              color: 'white',
+                              borderRadius: 'var(--radius)',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: uploadingMore ? 'not-allowed' : 'pointer',
+                              opacity: isRuleUploading ? 0.7 : 1,
+                              whiteSpace: 'nowrap',
+                            }}>
+                              <span>{isRuleUploading ? 'Uploading...' : (hasUploaded ? '📸 + More' : '📸 Add Photo')}</span>
+                              <input
+                                type="file"
+                                multiple
+                                accept="image/jpeg,image/png,image/heic,image/*"
+                                style={{ display: 'none' }}
+                                onChange={(e) => handleAddMoreImages(e, rule)}
+                                disabled={uploadingMore}
+                              />
+                            </label>
+                          </div>
+
+                          {hasUploaded && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '0.65rem', marginTop: '0.5rem' }}>
+                              {ruleImgs.map(renderEditImageTile)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Additional / Overview Photos */}
+                    <div style={{ marginTop: '0.25rem', borderTop: '1px dashed var(--border)', paddingTop: '0.85rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                          Additional / Overview Photos ({generalImages.length})
+                        </span>
+                        <label style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          padding: '0.3rem 0.6rem',
+                          borderRadius: 'var(--radius)',
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface-2)',
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          cursor: uploadingMore ? 'not-allowed' : 'pointer',
+                          opacity: uploadingMore && uploadingRule === '__general__' ? 0.7 : 1,
+                        }}>
+                          {uploadingMore && uploadingRule === '__general__' ? 'Uploading...' : '➕ Add Extra'}
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/jpeg,image/png,image/heic,image/*"
+                            style={{ display: 'none' }}
+                            onChange={(e) => handleAddMoreImages(e, null)}
+                            disabled={uploadingMore}
+                          />
+                        </label>
+                      </div>
+                      {generalImages.length > 0 && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '0.65rem' }}>
+                          {generalImages.map(renderEditImageTile)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                      {batchImages.map(renderEditImageTile)}
+                    </div>
+                    <div className="form-group">
+                      <label className="btn btn-outline" style={{ display: 'flex', justifyContent: 'center', cursor: 'pointer', opacity: uploadingMore ? 0.7 : 1 }}>
+                        {uploadingMore ? 'Uploading...' : '📸 Add More Images'}
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/heic,image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => handleAddMoreImages(e, null)}
+                          disabled={uploadingMore}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #3b82f6' }}>
             <h3 style={{ marginTop: 0, fontSize: '1.1rem', marginBottom: '0.5rem' }}>Editing Batch Metadata</h3>

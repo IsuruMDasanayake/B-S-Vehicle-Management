@@ -423,6 +423,7 @@ class SolarUploadController extends Controller
             'sub_section'       => 'nullable|string|max:255',
             'phase'             => 'nullable|in:before,after,general',
             'table_number'      => 'nullable|integer|min:1',
+            'quantity_done'     => 'nullable|numeric|min:0',
         ]);
 
         $batch->update($validated);
@@ -468,11 +469,15 @@ class SolarUploadController extends Controller
         $request->validate([
             'images'            => 'required|array|min:1|max:30',
             'images.*'          => 'required|image|mimes:jpeg,jpg,png,heic|max:20480',
+            'checklist_rule'    => 'nullable|string|max:500',
+            'image_rules'       => 'nullable|array',
+            'image_rules.*'     => 'nullable|string|max:500',
         ]);
 
         $savedImages = [];
+        $imageRules = $request->input('image_rules', []);
 
-        foreach ($request->file('images') as $file) {
+        foreach ($request->file('images') as $index => $file) {
             $dateFolder = now()->format('Y-m-d');
             $folder     = "solar-images/site-{$site->id}/{$dateFolder}";
             $filename   = uniqid('img_', true) . '.jpg';
@@ -493,9 +498,11 @@ class SolarUploadController extends Controller
 
             $fileSize = filesize($fullPath);
             $publicUrl = url("storage/{$relativePath}");
+            $ruleForImage = $imageRules[$index] ?? $request->input('checklist_rule') ?? null;
 
             $image = SolarImage::create([
                 'solar_upload_batch_id' => $batch->id,
+                'checklist_rule'        => $ruleForImage ?: null,
                 'image_path'            => $relativePath,
                 'image_url'             => $publicUrl,
                 'original_name'         => $file->getClientOriginalName(),
@@ -509,6 +516,42 @@ class SolarUploadController extends Controller
             'message'       => 'Images added successfully! ' . count($savedImages) . ' image(s) saved.',
             'images'        => $savedImages,
         ], 201);
+    }
+
+    /**
+     * Move / reassign an existing image to a specific checklist rule (Sub-Contractor link only)
+     */
+    public function updateImageRule(Request $request, string $token, $imageId)
+    {
+        $ctx = $this->resolveTokenContext($token);
+        if (!$ctx) {
+            return response()->json(['message' => 'Invalid or expired upload link.'], 404);
+        }
+        if ($ctx['mode'] !== 'subcontractor') {
+            return response()->json(['message' => 'Milestone image edits are only available via Sub-Contractor links.'], 403);
+        }
+        $link = $ctx['upload_link'];
+
+        $image = SolarImage::whereHas('batch', function ($q) use ($link) {
+            $q->where('solar_upload_link_id', $link->id);
+        })->find($imageId);
+
+        if (!$image) {
+            return response()->json(['message' => 'Image not found.'], 404);
+        }
+
+        $validated = $request->validate([
+            'checklist_rule' => 'nullable|string|max:500',
+        ]);
+
+        $image->update([
+            'checklist_rule' => $validated['checklist_rule'] ?: null,
+        ]);
+
+        return response()->json([
+            'message' => 'Image moved to rule successfully.',
+            'image'   => $image->fresh(),
+        ]);
     }
 
     /**
