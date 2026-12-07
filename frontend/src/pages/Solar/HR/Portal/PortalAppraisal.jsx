@@ -10,7 +10,9 @@ import api from '../../../../services/api';
 const PortalAppraisal = () => {
   const user = useAuthStore(s => s.user);
   const isHrOrSuper = user?.role === 'solar_hr_admin' || user?.role === 'super_admin';
-  const isApprovalManager = isLeaveApprovalManager(user);
+  const userEmail = (user?.email || '').trim().toLowerCase();
+  const isFinalAppraiserAccount = ['hasintha@circlegroup.lk', 'eranda@circlegroup.lk'].includes(userEmail);
+  const isApprovalManager = isLeaveApprovalManager(user) || isFinalAppraiserAccount;
   const [isReportingManager, setIsReportingManager] = useState(false);
   const isAppraiser = isHrOrSuper || isApprovalManager || isReportingManager;
 

@@ -223,6 +223,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::match(['post', 'put'], 'appraisals/{id}/marks', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'saveMarks']);
         Route::match(['post', 'put'], 'appraisals/{id}/deductions', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'saveDeductions']);
         Route::get('appraisals/{id}/suggest-attendance', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'suggestAttendanceDeduction']);
+        Route::post('appraisals/{id}/submit-to-gm', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'submitToGm']);
         Route::post('appraisals/{id}/finalize', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'finalize']);
         Route::post('appraisals/{id}/return', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'returnToEmployee']);
         Route::post('appraisals/{id}/reopen', [\App\Http\Controllers\Api\HR\HrAppraisalController::class, 'reopen']);

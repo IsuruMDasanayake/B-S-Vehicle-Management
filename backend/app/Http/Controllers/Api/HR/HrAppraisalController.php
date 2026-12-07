@@ -18,32 +18,40 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Monthly Performance Appraisal — Simplified "Single Appraisal Sheet".
+ * Monthly Performance Appraisal — 3-Stage Single Appraisal Sheet.
  *
  * One sheet per employee per month. Role-based cells:
- *  ┌──────────────────────────────┬───────────┬──────────┬─────┐
- *  │ Cell                         │ Appraiser │ Employee │ HR  │
- *  ├──────────────────────────────┼───────────┼──────────┼─────┤
- *  │ Objective / Weight / Deadline│ edit      │ view     │ view│
- *  │ Achievement / Status         │ view      │ edit     │ view│
- *  │ Actual Marks / Comments      │ edit      │ view     │ view│
- *  │ Attendance / Misconduct      │ view      │ view     │ edit│
- *  │ Finalize / Return / Reopen   │ yes       │ -        │ -   │
- *  └──────────────────────────────┴───────────┴──────────┴─────┘
+ *  ┌──────────────────────────────┬───────────────┬──────────────┬──────────┬─────┐
+ *  │ Cell                         │ Reporting Mgr │ Final Appr.  │ Employee │ HR  │
+ *  ├──────────────────────────────┼───────────────┼──────────────┼──────────┼─────┤
+ *  │ Objective / Weight / Deadline│ edit (< GM)   │ edit         │ view     │ view│
+ *  │ Achievement / Status         │ view          │ view         │ edit     │ view│
+ *  │ Actual Marks / Comments      │ edit (< GM)   │ edit         │ view     │ view│
+ *  │ Attendance / Misconduct      │ view          │ view         │ view     │ edit│
+ *  │ Submit to GM                 │ yes           │ -            │ -        │ -   │
+ *  │ Finalize / Reopen            │ -             │ yes          │ -        │ -   │
+ *  └──────────────────────────────┴───────────────┴──────────────┴──────────┴─────┘
  *
- * Workflow: open -> submitted -> finalized
- * Objectives may be changed by the Appraiser any time before Finalize.
- * After first assignment, each change requires a reason and is logged.
+ * Workflow: open -> submitted -> manager_reviewed -> finalized
+ * (Direct reports of the Final Appraiser / employees with no Reporting Manager can go straight to finalized.)
  */
 class HrAppraisalController extends Controller
 {
+    public const GM_EMAIL  = 'hasintha@circlegroup.lk';
+    public const CEO_EMAIL = 'eranda@circlegroup.lk';
+
     /** Appraisers (Hasintha = GM / Project Director, Eranda = CEO as backup). */
     public static array $directorEmails = [
-        'hasintha@circlegroup.lk',
-        'eranda@circlegroup.lk',
+        self::GM_EMAIL,
+        self::CEO_EMAIL,
     ];
 
     private const OBJ_STATUSES = ['not_started', 'in_progress', 'completed'];
+
+    private ?HrEmployee $cachedGmEmployee = null;
+    private bool $gmEmployeeLoaded = false;
+    private ?HrEmployee $cachedCeoEmployee = null;
+    private bool $ceoEmployeeLoaded = false;
 
     // ═════════════════════════════════════════════════════════════════════════
     //  Role helpers
@@ -105,13 +113,126 @@ class HrAppraisalController extends Controller
             ->exists();
     }
 
+    /** Resolve GM (Hasintha) employee profile — final appraiser for all employees except GM himself. */
+    private function getGmEmployee(): ?HrEmployee
+    {
+        if ($this->gmEmployeeLoaded) {
+            return $this->cachedGmEmployee;
+        }
+        $this->gmEmployeeLoaded = true;
+
+        $emp = HrEmployee::with(['designation', 'user'])
+            ->where(function ($q) {
+                $q->whereRaw('LOWER(company_email) = ?', [self::GM_EMAIL])
+                  ->orWhereRaw('LOWER(personal_email) = ?', [self::GM_EMAIL])
+                  ->orWhereHas('user', fn($u) => $u->whereRaw('LOWER(email) = ?', [self::GM_EMAIL]));
+            })
+            ->first();
+
+        if (!$emp) {
+            $emp = HrEmployee::with(['designation', 'user'])
+                ->whereIn('status', ['active', 'probation', 'on_leave'])
+                ->whereHas('designation', fn($d) => $d->whereRaw('LOWER(title) LIKE ?', ['%general manager%']))
+                ->first();
+        }
+
+        $this->cachedGmEmployee = $emp;
+        return $this->cachedGmEmployee;
+    }
+
+    /** Resolve CEO (Eranda) employee profile — final appraiser for GM Hasintha's own appraisal. */
+    private function getCeoEmployee(): ?HrEmployee
+    {
+        if ($this->ceoEmployeeLoaded) {
+            return $this->cachedCeoEmployee;
+        }
+        $this->ceoEmployeeLoaded = true;
+
+        $emp = HrEmployee::with(['designation', 'user'])
+            ->where(function ($q) {
+                $q->whereRaw('LOWER(company_email) = ?', [self::CEO_EMAIL])
+                  ->orWhereRaw('LOWER(personal_email) = ?', [self::CEO_EMAIL])
+                  ->orWhereHas('user', fn($u) => $u->whereRaw('LOWER(email) = ?', [self::CEO_EMAIL]));
+            })
+            ->first();
+
+        if (!$emp) {
+            $emp = HrEmployee::with(['designation', 'user'])
+                ->whereIn('status', ['active', 'probation', 'on_leave'])
+                ->whereHas('designation', function ($d) {
+                    $d->whereRaw('LOWER(title) LIKE ?', ['%chief executive%'])
+                      ->orWhereRaw('LOWER(title) = ?', ['ceo']);
+                })
+                ->first();
+        }
+
+        $this->cachedCeoEmployee = $emp;
+        return $this->cachedCeoEmployee;
+    }
+
+    /** Check whether the target employee is the GM (Hasintha). */
+    private function isGmEmployee(HrEmployee $employee): bool
+    {
+        $gm = $this->getGmEmployee();
+        if ($gm && (int) $gm->id === (int) $employee->id) {
+            return true;
+        }
+
+        $emails = array_filter([
+            strtolower(trim((string) ($employee->company_email ?? ''))),
+            strtolower(trim((string) ($employee->personal_email ?? ''))),
+            strtolower(trim((string) ($employee->user?->email ?? ''))),
+        ]);
+
+        return in_array(self::GM_EMAIL, $emails, true);
+    }
+
     /**
-     * Dynamic Appraiser check for a target employee:
-     * Appraiser is the employee's Reporting Manager ($employee->manager_id === $me->id),
-     * Approval Managers (Hasintha & Eranda, etc. from HR Settings),
-     * or HR / Super Admin.
+     * Resolve the designated Final Appraiser for an employee:
+     * - For GM (Hasintha): CEO (Eranda)
+     * - For all other employees: GM (Hasintha)
      */
-    private function isAppraiserFor(Request $request, HrEmployee $employee): bool
+    private function resolveFinalAppraiserFor(HrEmployee $employee): ?HrEmployee
+    {
+        if ($this->isGmEmployee($employee)) {
+            return $this->getCeoEmployee() ?? $employee->manager;
+        }
+
+        return $this->getGmEmployee() ?? $this->getCeoEmployee();
+    }
+
+    /** Check whether the employee has a direct Reporting Manager distinct from their Final Appraiser. */
+    private function hasDistinctReportingManager(HrEmployee $employee): bool
+    {
+        if (!$employee->manager_id) {
+            return false;
+        }
+        $finalAppraiser = $this->resolveFinalAppraiserFor($employee);
+        return !$finalAppraiser || (int) $employee->manager_id !== (int) $finalAppraiser->id;
+    }
+
+    /** Check if current user is the employee's direct Reporting Manager (and not appraising themselves). */
+    private function isReportingManagerFor(Request $request, HrEmployee $employee): bool
+    {
+        $user = $request->user();
+        if (!$user) return false;
+
+        $me = $this->resolveEmployee($request);
+        if (!$me || (int) $me->id === (int) $employee->id) {
+            return false;
+        }
+
+        return $employee->manager_id && (int) $employee->manager_id === (int) $me->id;
+    }
+
+    /**
+     * Check if current user is the designated Final Appraiser for a target employee:
+     * - Super Admin always has override.
+     * - Nobody can finalize their own sheet (unless Super Admin).
+     * - For GM's own sheet: CEO (Eranda).
+     * - For all other employees: GM (Hasintha).
+     */
+    private function isFinalAppraiserFor(Request $request, HrEmployee $employee): bool
     {
         $user = $request->user();
         if (!$user) return false;
@@ -121,28 +242,37 @@ class HrAppraisalController extends Controller
         }
 
         $me = $this->resolveEmployee($request);
-        $isSelf = $me && (int) $me->id === (int) $employee->id;
-        // An employee cannot appraise themselves
-        if ($isSelf) {
+        if ($me && (int) $me->id === (int) $employee->id) {
             return false;
         }
 
-        // 1. Employee's direct Reporting Manager
-        if ($me && $employee->manager_id && (int) $employee->manager_id === (int) $me->id) {
-            return true;
+        $finalAppraiser = $this->resolveFinalAppraiserFor($employee);
+        if ($finalAppraiser) {
+            if ($me && (int) $me->id === (int) $finalAppraiser->id) {
+                return true;
+            }
+            if ($finalAppraiser->user_id && (int) $finalAppraiser->user_id === (int) $user->id) {
+                return true;
+            }
         }
 
-        // 2. Approval Managers (Hasintha, Eranda, etc.)
-        if (self::isApprovalManager($user)) {
-            return true;
+        $userEmail = strtolower(trim((string) ($user->email ?? '')));
+        if ($this->isGmEmployee($employee)) {
+            return $userEmail === self::CEO_EMAIL;
         }
 
-        // 3. HR Admin privileges
-        if (self::isHr($user)) {
-            return true;
-        }
+        return $userEmail === self::GM_EMAIL;
+    }
 
-        return false;
+    /**
+     * Dynamic Appraiser check for a target employee:
+     * Either the employee's Reporting Manager or their designated Final Appraiser (GM / CEO for GM / Super Admin).
+     * HR Admin does NOT have appraiser/finalizer rights (HR only handles deductions & printing).
+     */
+    private function isAppraiserFor(Request $request, HrEmployee $employee): bool
+    {
+        return $this->isFinalAppraiserFor($request, $employee)
+            || $this->isReportingManagerFor($request, $employee);
     }
 
     /** Can the current user view this employee's appraisal? */
@@ -178,35 +308,23 @@ class HrAppraisalController extends Controller
             'employee.department',
             'employee.designation',
             'employee.manager.designation',
+            'directorApprovedBy:id,name',
             'finalizedBy:id,name',
         ];
     }
 
-    /** Default appraiser profile (Employee's Reporting Manager, or Approval Manager, or HR fallback) when none recorded yet. */
+    /** Default final appraiser profile (GM Hasintha for all staff; CEO Eranda for GM). */
     private function defaultAppraiser(?HrEmployee $employee = null): ?HrEmployee
     {
-        if ($employee && $employee->manager_id) {
-            $manager = $employee->relationLoaded('manager')
-                ? $employee->manager
-                : HrEmployee::with('designation')->find($employee->manager_id);
-            if ($manager) {
-                $manager->loadMissing('designation');
-                return $manager;
+        if ($employee) {
+            $finalAppraiser = $this->resolveFinalAppraiserFor($employee);
+            if ($finalAppraiser) {
+                $finalAppraiser->loadMissing('designation');
+                return $finalAppraiser;
             }
         }
 
-        $approvalSettings = HrSettingController::getApprovalManagerSettings();
-        $mgrUserIds = array_map('intval', $approvalSettings['manager_user_ids'] ?? []);
-        if (!empty($mgrUserIds)) {
-            $apprEmp = HrEmployee::with('designation')
-                ->whereIn('user_id', $mgrUserIds)
-                ->first();
-            if ($apprEmp) return $apprEmp;
-        }
-
-        return HrEmployee::with('designation')
-            ->whereHas('user', fn($q) => $q->whereIn('role', ['solar_hr_admin', 'super_admin']))
-            ->first();
+        return $this->getGmEmployee() ?? $this->getCeoEmployee();
     }
 
     /** Helper to load active Approval Managers (Hasintha, Eranda, etc.) as employee objects */
@@ -249,28 +367,54 @@ class HrAppraisalController extends Controller
         $user = $request->user();
         $me = $this->resolveEmployee($request);
 
-        $isAppraiser = $this->isAppraiserFor($request, $employee);
-        $isHr = self::isHr($user);
-        $isSelf = $me && (int) $me->id === (int) $employee->id;
+        $isSuperAdmin     = self::isSuperAdmin($user);
+        $isReportingMgr   = $this->isReportingManagerFor($request, $employee);
+        $isFinalAppraiser = $this->isFinalAppraiserFor($request, $employee);
+        $isAppraiser      = $isReportingMgr || $isFinalAppraiser;
+        $isHr             = self::isHr($user);
+        $isSelf           = $me && (int) $me->id === (int) $employee->id;
 
-        $status = $sheet?->status;
-        $notFinal = $status !== HrAppraisal::STATUS_FINALIZED;
-        $hasObjectives = $sheet && $sheet->objectives->isNotEmpty();
-        $allMarked = $hasObjectives && $sheet->objectives->every(fn($o) => $o->actual_marks !== null);
+        $status          = $sheet?->status;
+        $notFinal        = $status !== HrAppraisal::STATUS_FINALIZED;
+        $isMgrReviewed   = $status === HrAppraisal::STATUS_MANAGER_REVIEWED;
+        $hasObjectives   = $sheet && $sheet->objectives->isNotEmpty();
+        $allActualMarked = $hasObjectives && $sheet->objectives->every(fn($o) => $o->actual_marks !== null);
+        $allFinalMarked  = $hasObjectives && $sheet->objectives->every(fn($o) => $o->final_marks !== null);
+
+        // Reporting Manager can edit objectives, Actual Marks & Line Manager Comments ONLY before submitting to GM
+        $mgrCanAct = $isReportingMgr && $notFinal && !$isMgrReviewed;
+
+        // Actual Marks & Line Manager's Comments: editable by Reporting Manager (when distinct from GM, before GM submission) or Super Admin
+        $canEditActualMarks = $hasObjectives && $notFinal && (
+            ($isReportingMgr && !$isFinalAppraiser && !$isMgrReviewed)
+            || ($isSuperAdmin && !$isMgrReviewed)
+        );
+
+        // Final Marks & Appraiser's Comments (GM): editable ONLY by Final Appraiser (GM / CEO for GM / Super Admin) before finalization
+        $canEditFinalMarks = $hasObjectives && $notFinal && $isFinalAppraiser;
 
         return [
-            'is_appraiser'          => $isAppraiser,
-            'is_hr'                 => $isHr,
-            'is_self'               => $isSelf,
-            'can_edit_objectives'   => $isAppraiser && $notFinal,
-            'can_edit_achievements' => $isSelf && $hasObjectives && $status === HrAppraisal::STATUS_OPEN,
-            'can_edit_marks'        => $isAppraiser && $hasObjectives && $notFinal,
+            'is_reporting_manager'   => $isReportingMgr,
+            'is_final_appraiser'     => $isFinalAppraiser,
+            'is_appraiser'           => $isAppraiser,
+            'is_hr'                  => $isHr,
+            'is_self'                => $isSelf,
+            'can_edit_objectives'    => ($isFinalAppraiser && $notFinal) || $mgrCanAct,
+            'can_edit_achievements'  => $isSelf && $hasObjectives && $status === HrAppraisal::STATUS_OPEN,
+            'can_edit_actual_marks'  => $canEditActualMarks,
+            'can_edit_final_marks'   => $canEditFinalMarks,
+            'can_edit_marks'         => $canEditActualMarks || $canEditFinalMarks,
             // HR cannot set deductions on their own sheet (unless super admin)
-            'can_edit_deductions'   => $isHr && $sheet && $notFinal && (!$isSelf || self::isSuperAdmin($user)),
-            'can_finalize'          => $isAppraiser && $allMarked && $notFinal,
-            'can_return'            => $isAppraiser && $status === HrAppraisal::STATUS_SUBMITTED,
-            'can_reopen'            => $isAppraiser && $status === HrAppraisal::STATUS_FINALIZED,
-            'can_print'             => $isHr || $isAppraiser,
+            'can_edit_deductions'    => $isHr && $sheet && $notFinal && (!$isSelf || $isSuperAdmin),
+            // Line Manager (who is NOT the Final Appraiser) submits their reviewed sheet to GM
+            'can_submit_to_gm'       => $isReportingMgr && !$isFinalAppraiser && $hasObjectives && in_array($status, [HrAppraisal::STATUS_OPEN, HrAppraisal::STATUS_SUBMITTED], true),
+            'can_submit_to_gm_ready' => $isReportingMgr && !$isFinalAppraiser && $allActualMarked && in_array($status, [HrAppraisal::STATUS_OPEN, HrAppraisal::STATUS_SUBMITTED], true),
+            // ONLY Final Appraiser (GM / CEO for GM / Super Admin) can finalize once GM's Final Marks are entered
+            'can_finalize'           => $isFinalAppraiser && $allFinalMarked && $notFinal,
+            'can_return'             => ($isFinalAppraiser && in_array($status, [HrAppraisal::STATUS_SUBMITTED, HrAppraisal::STATUS_MANAGER_REVIEWED], true))
+                                        || ($isReportingMgr && $status === HrAppraisal::STATUS_SUBMITTED),
+            'can_reopen'             => $isFinalAppraiser && $status === HrAppraisal::STATUS_FINALIZED,
+            'can_print'              => $isHr || $isFinalAppraiser || $isReportingMgr,
         ];
     }
 
@@ -284,8 +428,14 @@ class HrAppraisalController extends Controller
         }
 
         $evaluator = $sheet?->evaluator;
-        $appraiser = $evaluator ?? $this->defaultAppraiser($employee);
+        $finalAppraiser = $this->resolveFinalAppraiserFor($employee);
         $approvalManagersList = $this->getApprovalManagersList();
+
+        $appraiserPayload = $finalAppraiser ? [
+            'id'          => $finalAppraiser->id,
+            'full_name'   => $finalAppraiser->full_name,
+            'designation' => $finalAppraiser->designation?->title,
+        ] : null;
 
         $payload = [
             'employee' => [
@@ -308,11 +458,8 @@ class HrAppraisalController extends Controller
                 'full_name'   => $evaluator->full_name,
                 'designation' => $evaluator->designation?->title,
             ] : null,
-            'appraiser' => $appraiser ? [
-                'id'          => $appraiser->id,
-                'full_name'   => $appraiser->full_name,
-                'designation' => $appraiser->designation?->title,
-            ] : null,
+            'appraiser'         => $appraiserPayload,
+            'final_appraiser'   => $appraiserPayload,
             'approval_managers' => $approvalManagersList,
             'sheet'       => $sheet,
             'permissions' => $this->permissionsFor($request, $sheet, $employee),
@@ -356,8 +503,8 @@ class HrAppraisalController extends Controller
     {
         $recipients = collect();
 
-        // 1. Employee's Reporting Manager
-        if ($employee->manager_id) {
+        // 1. If the employee has a distinct Reporting Manager, notify them first for Stage 1 review
+        if ($this->hasDistinctReportingManager($employee)) {
             $manager = $employee->relationLoaded('manager')
                 ? $employee->manager
                 : HrEmployee::with('user')->find($employee->manager_id);
@@ -365,27 +512,22 @@ class HrAppraisalController extends Controller
             if ($managerUser) {
                 $recipients->push($managerUser);
             }
+        } else {
+            // Otherwise, notify the Final Appraiser directly (GM / CEO for GM)
+            $finalAppraiser = $this->resolveFinalAppraiserFor($employee);
+            $finalUser = $this->userForEmployee($finalAppraiser);
+            if ($finalUser) {
+                $recipients->push($finalUser);
+            }
         }
 
-        // 2. Approval Managers (Hasintha, Eranda, etc. from HR Settings)
-        $approvalSettings = HrSettingController::getApprovalManagerSettings();
-        $managerIds = array_map('intval', $approvalSettings['manager_user_ids'] ?? []);
-        $managerEmails = array_map(fn($e) => strtolower(trim((string) $e)), $approvalSettings['manager_emails'] ?? []);
-
-        $approvalUsers = User::where(function($q) use ($managerIds, $managerEmails) {
-            if (!empty($managerIds)) $q->whereIn('id', $managerIds);
-            if (!empty($managerEmails)) $q->orWhereIn('email', $managerEmails);
-            $q->orWhereIn('email', self::$directorEmails);
-        })->get();
-        $recipients = $recipients->concat($approvalUsers);
-
-        // 3. HR Admins & Super Admins
+        // 2. HR Admins & Super Admins (for visibility & deductions)
         $hrUsers = User::whereIn('role', ['solar_hr_admin', 'super_admin'])
             ->orWhereHas('roles', fn($r) => $r->whereIn('name', ['solar_hr_admin', 'super_admin']))
             ->get();
         $recipients = $recipients->concat($hrUsers)->unique('id');
 
-        // Do not notify employee themselves if they happen to be an approval manager / HR
+        // Do not notify employee themselves
         $recipients = $recipients->filter(fn($u) => (int) $u->id !== (int) $employee->user_id);
 
         foreach ($recipients as $u) {
@@ -403,6 +545,7 @@ class HrAppraisalController extends Controller
     /** GET appraisals/sheet?employee_id=&month= (employee_id omitted = my own sheet) */
     public function sheet(Request $request)
     {
+        $this->ensureFinalMarksColumnExists();
         $month = $request->get('month', Carbon::now()->format('Y-m'));
         if (!preg_match('/^\d{4}-\d{2}$/', $month)) {
             return response()->json(['message' => 'Invalid month'], 422);
@@ -475,7 +618,9 @@ class HrAppraisalController extends Controller
 
         $employees = $empQuery->get();
 
-        $sheets = HrAppraisal::with(['objectives:id,appraisal_id,weight,actual_marks,status', 'evaluator.designation'])
+        $this->ensureFinalMarksColumnExists();
+
+        $sheets = HrAppraisal::with(['objectives:id,appraisal_id,weight,actual_marks,final_marks,status', 'evaluator.designation'])
             ->where('period_month', $month)
             ->whereIn('employee_id', $employees->pluck('id'))
             ->get()
@@ -483,7 +628,15 @@ class HrAppraisalController extends Controller
 
         $approvalManagersList = $this->getApprovalManagersList();
 
-        $summary = ['total' => $employees->count(), 'not_assigned' => 0, 'open' => 0, 'submitted' => 0, 'finalized' => 0, 'hr_pending' => 0];
+        $summary = [
+            'total'            => $employees->count(),
+            'not_assigned'     => 0,
+            'open'             => 0,
+            'submitted'        => 0,
+            'manager_reviewed' => 0,
+            'finalized'        => 0,
+            'hr_pending'       => 0,
+        ];
 
         $rows = $employees->map(function ($emp) use ($sheets, &$summary, $approvalManagersList) {
             $sheet = $sheets->get($emp->id);
@@ -499,7 +652,7 @@ class HrAppraisalController extends Controller
             }
 
             $evaluator = $sheet?->evaluator;
-            $appraiser = $evaluator ?? $emp->manager;
+            $finalAppraiser = $this->resolveFinalAppraiserFor($emp);
 
             return [
                 'employee' => [
@@ -521,27 +674,30 @@ class HrAppraisalController extends Controller
                         'full_name'   => $evaluator->full_name,
                         'designation' => $evaluator->designation?->title,
                     ] : null,
-                    'appraiser'   => $appraiser ? [
-                        'id'          => $appraiser->id,
-                        'full_name'   => $appraiser->full_name,
-                        'designation' => $appraiser->designation?->title,
+                    'appraiser'   => $finalAppraiser ? [
+                        'id'          => $finalAppraiser->id,
+                        'full_name'   => $finalAppraiser->full_name,
+                        'designation' => $finalAppraiser->designation?->title,
                     ] : null,
                     'approval_managers' => $approvalManagersList,
                 ],
                 'sheet' => $sheet ? [
-                    'id'               => $sheet->id,
-                    'status'           => $objCount === 0 ? 'not_assigned' : $sheet->status,
-                    'objectives_count' => $objCount,
-                    'completed_count'  => $sheet->objectives->where('status', 'completed')->count(),
-                    'marks_entered'    => $sheet->objectives->whereNotNull('actual_marks')->count(),
-                    'objective_score'  => (float) $sheet->objective_score,
+                    'id'                   => $sheet->id,
+                    'status'               => $objCount === 0 ? 'not_assigned' : $sheet->status,
+                    'objectives_count'     => $objCount,
+                    'completed_count'      => $sheet->objectives->where('status', 'completed')->count(),
+                    'actual_marks_entered' => $sheet->objectives->whereNotNull('actual_marks')->count(),
+                    'final_marks_entered'  => $sheet->objectives->whereNotNull('final_marks')->count(),
+                    'marks_entered'        => $sheet->objectives->whereNotNull('final_marks')->count(),
+                    'objective_score'      => (float) $sheet->objective_score,
                     'attendance_deduction' => (float) $sheet->attendance_deduction,
                     'misconduct_deduction' => (float) $sheet->misconduct_deduction,
-                    'final_score'      => (float) $sheet->final_score,
-                    'grade'            => $sheet->grade,
-                    'hr_reviewed'      => (bool) $sheet->hr_reviewed_at,
-                    'submitted_at'     => $sheet->submitted_at,
-                    'finalized_at'     => $sheet->finalized_at,
+                    'final_score'          => (float) $sheet->final_score,
+                    'grade'                => $sheet->grade,
+                    'hr_reviewed'          => (bool) $sheet->hr_reviewed_at,
+                    'submitted_at'         => $sheet->submitted_at,
+                    'manager_evaluated_at' => $sheet->manager_evaluated_at,
+                    'finalized_at'         => $sheet->finalized_at,
                 ] : null,
             ];
         })->values();
@@ -562,9 +718,16 @@ class HrAppraisalController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
         if (!$appraisal->evaluator) {
-            $appraisal->setRelation('evaluator', $this->defaultAppraiser($appraisal->employee));
+            $appraisal->setRelation('evaluator', $appraisal->employee?->manager ?? $this->defaultAppraiser($appraisal->employee));
         }
-        return response()->json($appraisal);
+        $finalAppraiser = $appraisal->employee ? $this->resolveFinalAppraiserFor($appraisal->employee) : null;
+        $data = $appraisal->toArray();
+        $data['final_appraiser'] = $finalAppraiser ? [
+            'id'          => $finalAppraiser->id,
+            'full_name'   => $finalAppraiser->full_name,
+            'designation' => $finalAppraiser->designation?->title,
+        ] : null;
+        return response()->json($data);
     }
 
     /** GET appraisals/{id}/revisions — objective change history */
@@ -601,6 +764,20 @@ class HrAppraisalController extends Controller
         } catch (\Throwable $e) {}
     }
 
+    private static bool $finalMarksColumnChecked = false;
+    private function ensureFinalMarksColumnExists(): void
+    {
+        if (self::$finalMarksColumnChecked) return;
+        self::$finalMarksColumnChecked = true;
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasColumn('hr_appraisal_objectives', 'final_marks')) {
+                \Illuminate\Support\Facades\Schema::table('hr_appraisal_objectives', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->decimal('final_marks', 5, 2)->nullable()->after('actual_marks');
+                });
+            }
+        } catch (\Throwable $e) {}
+    }
+
     /** PUT appraisals/objectives — body: employee_id, month, objectives[], reason */
     public function saveObjectives(Request $request)
     {
@@ -624,8 +801,13 @@ class HrAppraisalController extends Controller
         ]);
 
         $employee = HrEmployee::findOrFail($validated['employee_id']);
-        if (!$this->isAppraiserFor($request, $employee)) {
-            return response()->json(['message' => 'Only the employee\'s Reporting Manager or HR can set objectives.'], 403);
+        $existingSheet = HrAppraisal::with('objectives')
+            ->where('employee_id', $employee->id)
+            ->where('period_month', $validated['month'])
+            ->first();
+        $perms = $this->permissionsFor($request, $existingSheet, $employee);
+        if (!$perms['can_edit_objectives']) {
+            return response()->json(['message' => 'Only the employee\'s Reporting Manager (before GM submission) or Final Appraiser can set objectives.'], 403);
         }
 
         $totalWeight = round(array_sum(array_map(fn($o) => (float) $o['weight'], $validated['objectives'])), 2);
@@ -737,6 +919,9 @@ class HrAppraisalController extends Controller
                     // Marks above the new weight are no longer valid
                     if ($obj->actual_marks !== null && (float) $obj->actual_marks > (float) $c['new']['weight']) {
                         $obj->actual_marks = null;
+                    }
+                    if ($obj->final_marks !== null && (float) $obj->final_marks > (float) $c['new']['weight']) {
+                        $obj->final_marks = null;
                     }
                     $obj->save();
                     $objectiveId = $obj->id;
@@ -871,21 +1056,29 @@ class HrAppraisalController extends Controller
     //  Appraiser: Actual Marks & Comments
     // ═════════════════════════════════════════════════════════════════════════
 
-    /** PUT appraisals/{id}/marks — body: objectives[{id, actual_marks}], appraiser_comments */
+    /** PUT appraisals/{id}/marks — body: objectives[{id, actual_marks, final_marks}], manager_comments, director_comments */
     public function saveMarks(Request $request, $id)
     {
+        $this->ensureFinalMarksColumnExists();
         $sheet = HrAppraisal::with(['objectives', 'employee'])->findOrFail($id);
-        if (!$this->isAppraiserFor($request, $sheet->employee)) {
-            return response()->json(['message' => 'Only the employee\'s Reporting Manager or HR can enter marks.'], 403);
-        }
-        if ($sheet->status === HrAppraisal::STATUS_FINALIZED) {
-            return response()->json(['message' => 'This appraisal is finalized. Reopen it to change marks.'], 422);
+        $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
+        if (!$perms['can_edit_marks']) {
+            if ($sheet->status === HrAppraisal::STATUS_FINALIZED) {
+                return response()->json(['message' => 'This appraisal is finalized. Reopen it to change marks.'], 422);
+            }
+            if ($sheet->status === HrAppraisal::STATUS_MANAGER_REVIEWED && $perms['is_reporting_manager'] && !$perms['is_final_appraiser']) {
+                return response()->json(['message' => 'This appraisal has already been submitted to the GM for finalization.'], 422);
+            }
+            return response()->json(['message' => 'Only the employee\'s Reporting Manager or Final Appraiser can enter marks.'], 403);
         }
 
         $validated = $request->validate([
             'objectives'                => 'required|array',
             'objectives.*.id'           => 'required|integer',
             'objectives.*.actual_marks' => 'nullable|numeric|min:0',
+            'objectives.*.final_marks'  => 'nullable|numeric|min:0',
+            'manager_comments'          => 'nullable|string|max:5000',
+            'director_comments'         => 'nullable|string|max:5000',
             'appraiser_comments'        => 'nullable|string|max:5000',
         ]);
 
@@ -893,28 +1086,57 @@ class HrAppraisalController extends Controller
         foreach ($validated['objectives'] as $o) {
             $obj = $objectives->get($o['id']);
             if (!$obj) continue;
-            if ($o['actual_marks'] !== null && (float) $o['actual_marks'] > (float) $obj->weight) {
+            if ($perms['can_edit_actual_marks'] && array_key_exists('actual_marks', $o) && $o['actual_marks'] !== null && (float) $o['actual_marks'] > (float) $obj->weight) {
                 return response()->json([
-                    'message' => "Marks for \"{$obj->title}\" cannot exceed its weight (" . (float) $obj->weight . ").",
+                    'message' => "Actual Marks for \"{$obj->title}\" cannot exceed its weight (" . (float) $obj->weight . ").",
+                ], 422);
+            }
+            if ($perms['can_edit_final_marks'] && array_key_exists('final_marks', $o) && $o['final_marks'] !== null && (float) $o['final_marks'] > (float) $obj->weight) {
+                return response()->json([
+                    'message' => "Final Marks for \"{$obj->title}\" cannot exceed its weight (" . (float) $obj->weight . ").",
                 ], 422);
             }
         }
 
         $appraiserEmp = $this->resolveEmployee($request);
 
-        DB::transaction(function () use ($sheet, $validated, $objectives, $appraiserEmp) {
+        DB::transaction(function () use ($sheet, $validated, $objectives, $appraiserEmp, $perms) {
             foreach ($validated['objectives'] as $o) {
                 if (!$objectives->has($o['id'])) continue;
-                HrAppraisalObjective::where('id', $o['id'])->update([
-                    'actual_marks' => $o['actual_marks'] !== null ? round((float) $o['actual_marks'], 2) : null,
-                ]);
+                $updateFields = [];
+                if ($perms['can_edit_actual_marks'] && array_key_exists('actual_marks', $o)) {
+                    $updateFields['actual_marks'] = $o['actual_marks'] !== null ? round((float) $o['actual_marks'], 2) : null;
+                }
+                if ($perms['can_edit_final_marks'] && array_key_exists('final_marks', $o)) {
+                    $updateFields['final_marks'] = $o['final_marks'] !== null ? round((float) $o['final_marks'], 2) : null;
+                }
+                if (!empty($updateFields)) {
+                    HrAppraisalObjective::where('id', $o['id'])->update($updateFields);
+                }
             }
-            $sheet->manager_comments = $validated['appraiser_comments'] ?? null;
-            $sheet->manager_evaluated_at = Carbon::now();
-            if ($appraiserEmp) {
-                $sheet->evaluator_id = $appraiserEmp->id;
-            } elseif (!$sheet->evaluator_id && $sheet->employee?->manager_id) {
-                $sheet->evaluator_id = $sheet->employee->manager_id;
+
+            if ($perms['can_edit_actual_marks'] && array_key_exists('manager_comments', $validated)) {
+                $sheet->manager_comments = $validated['manager_comments'];
+            }
+            if ($perms['can_edit_final_marks']) {
+                if (array_key_exists('director_comments', $validated)) {
+                    $sheet->director_comments = $validated['director_comments'];
+                } elseif (array_key_exists('appraiser_comments', $validated)) {
+                    $sheet->director_comments = $validated['appraiser_comments'];
+                }
+            }
+
+            if ($perms['is_reporting_manager'] && !$perms['is_final_appraiser']) {
+                $sheet->manager_evaluated_at = Carbon::now();
+                if ($appraiserEmp) {
+                    $sheet->evaluator_id = $appraiserEmp->id;
+                }
+            } elseif (!$sheet->evaluator_id) {
+                if ($appraiserEmp) {
+                    $sheet->evaluator_id = $appraiserEmp->id;
+                } elseif ($sheet->employee?->manager_id) {
+                    $sheet->evaluator_id = $sheet->employee->manager_id;
+                }
             }
             $sheet->recalculateScores();
         });
@@ -1004,20 +1226,159 @@ class HrAppraisalController extends Controller
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    //  Appraiser: Finalize / Return / Reopen
+    //  Reporting Manager -> GM Submission & Final Appraiser Actions
     // ═════════════════════════════════════════════════════════════════════════
+
+    /**
+     * POST appraisals/{id}/submit-to-gm
+     * Reporting Manager saves marks/comments (if provided) and submits the appraisal to the Final Appraiser (GM).
+     * Line Managers can NEVER finalize an appraisal directly.
+     */
+    public function submitToGm(Request $request, $id)
+    {
+        $this->ensureFinalMarksColumnExists();
+        $sheet = HrAppraisal::with(['objectives', 'employee.manager'])->findOrFail($id);
+        $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
+
+        if (!$perms['can_submit_to_gm']) {
+            return response()->json([
+                'message' => 'Only the employee\'s Reporting Manager can submit this appraisal to the GM before it is finalized.',
+            ], 403);
+        }
+
+        // Persist Line Manager's actual_marks & manager_comments if sent with submission
+        if ($request->has('objectives')) {
+            $validated = $request->validate([
+                'objectives'                => 'required|array',
+                'objectives.*.id'           => 'required|integer',
+                'objectives.*.actual_marks' => 'nullable|numeric|min:0',
+                'manager_comments'          => 'nullable|string|max:5000',
+            ]);
+
+            $objectives = $sheet->objectives->keyBy('id');
+            foreach ($validated['objectives'] as $o) {
+                $obj = $objectives->get($o['id']);
+                if (!$obj) continue;
+                if ($o['actual_marks'] !== null && (float) $o['actual_marks'] > (float) $obj->weight) {
+                    return response()->json([
+                        'message' => "Actual Marks for \"{$obj->title}\" cannot exceed its weight (" . (float) $obj->weight . ").",
+                    ], 422);
+                }
+            }
+
+            DB::transaction(function () use ($sheet, $validated, $objectives) {
+                foreach ($validated['objectives'] as $o) {
+                    if (!$objectives->has($o['id'])) continue;
+                    HrAppraisalObjective::where('id', $o['id'])->update([
+                        'actual_marks' => $o['actual_marks'] !== null ? round((float) $o['actual_marks'], 2) : null,
+                    ]);
+                }
+                if (array_key_exists('manager_comments', $validated)) {
+                    $sheet->manager_comments = $validated['manager_comments'];
+                }
+                $sheet->save();
+            });
+
+            $sheet->load('objectives');
+        }
+
+        $allMarked = $sheet->objectives->isNotEmpty()
+            && $sheet->objectives->every(fn($o) => $o->actual_marks !== null);
+
+        if (!$allMarked) {
+            return response()->json([
+                'message' => 'Please enter Actual Marks for every objective before submitting to the GM.',
+            ], 422);
+        }
+
+        $managerEmp = $this->resolveEmployee($request);
+        $lineManagerTotal = round($sheet->objectives->sum(fn($o) => (float) ($o->actual_marks ?? 0)), 2);
+
+        $sheet->status = HrAppraisal::STATUS_MANAGER_REVIEWED;
+        $sheet->manager_evaluated_at = Carbon::now();
+        if ($managerEmp) {
+            $sheet->evaluator_id = $managerEmp->id;
+        }
+        $sheet->recalculateScores();
+
+        // Notify the Final Appraiser (GM Hasintha / CEO Eranda)
+        $finalAppraiser = $this->resolveFinalAppraiserFor($sheet->employee);
+        $finalUser = $this->userForEmployee($finalAppraiser);
+        $monthLabel = Carbon::parse($sheet->period_month . '-01')->format('F Y');
+        $mgrName = $managerEmp?->full_name ?? 'Reporting Manager';
+
+        if ($finalUser && (int) $finalUser->id !== (int) $sheet->employee?->user_id) {
+            $this->notify(
+                $finalUser,
+                "Appraisal Ready for Finalization: {$sheet->employee->full_name}",
+                "{$mgrName} has reviewed {$sheet->employee->full_name}'s {$monthLabel} appraisal (Line Manager Marks: {$lineManagerTotal}/100). Please enter Final Marks and finalize.",
+                "/solar/hr/portal/appraisals?tab=team",
+                $sheet->id,
+                'info'
+            );
+        }
+
+        $appraiserLabel = $finalAppraiser?->full_name ?? 'GM';
+        return $this->sheetResponse(
+            $request,
+            $sheet->employee,
+            $sheet->fresh(),
+            "Submitted to {$appraiserLabel} for final review and finalization."
+        );
+    }
 
     public function finalize(Request $request, $id)
     {
+        $this->ensureFinalMarksColumnExists();
         $user = $request->user();
         $sheet = HrAppraisal::with(['objectives', 'employee'])->findOrFail($id);
         $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
 
-        if (!$perms['is_appraiser']) {
-            return response()->json(['message' => 'Only the employee\'s Reporting Manager or HR can finalize.'], 403);
+        if (!$perms['is_final_appraiser']) {
+            return response()->json(['message' => 'Only the designated Final Appraiser (GM) can finalize appraisals.'], 403);
         }
+
+        // Persist GM's final_marks & director_comments sent along with finalization
+        if ($request->has('objectives')) {
+            $validated = $request->validate([
+                'objectives'               => 'required|array',
+                'objectives.*.id'          => 'required|integer',
+                'objectives.*.final_marks' => 'nullable|numeric|min:0',
+                'director_comments'        => 'nullable|string|max:5000',
+            ]);
+
+            $objectives = $sheet->objectives->keyBy('id');
+            foreach ($validated['objectives'] as $o) {
+                $obj = $objectives->get($o['id']);
+                if (!$obj) continue;
+                if (array_key_exists('final_marks', $o) && $o['final_marks'] !== null && (float) $o['final_marks'] > (float) $obj->weight) {
+                    return response()->json([
+                        'message' => "Final Marks for \"{$obj->title}\" cannot exceed its weight (" . (float) $obj->weight . ").",
+                    ], 422);
+                }
+            }
+
+            DB::transaction(function () use ($sheet, $validated, $objectives) {
+                foreach ($validated['objectives'] as $o) {
+                    if (!$objectives->has($o['id'])) continue;
+                    if (array_key_exists('final_marks', $o)) {
+                        HrAppraisalObjective::where('id', $o['id'])->update([
+                            'final_marks' => $o['final_marks'] !== null ? round((float) $o['final_marks'], 2) : null,
+                        ]);
+                    }
+                }
+                if (array_key_exists('director_comments', $validated)) {
+                    $sheet->director_comments = $validated['director_comments'];
+                }
+                $sheet->save();
+            });
+
+            $sheet->load('objectives');
+            $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
+        }
+
         if (!$perms['can_finalize']) {
-            return response()->json(['message' => 'Enter Actual Marks for every objective before finalizing.'], 422);
+            return response()->json(['message' => 'Enter Final Marks (GM) for every objective before finalizing.'], 422);
         }
 
         $appraiserEmp = $this->resolveEmployee($request);
@@ -1026,6 +1387,8 @@ class HrAppraisalController extends Controller
         }
 
         $sheet->status = HrAppraisal::STATUS_FINALIZED;
+        $sheet->director_approved_by = $user->id;
+        $sheet->director_approved_at = Carbon::now();
         $sheet->finalized_by = $user->id;
         $sheet->finalized_at = Carbon::now();
         $sheet->recalculateScores();
@@ -1042,16 +1405,47 @@ class HrAppraisalController extends Controller
 
     public function returnToEmployee(Request $request, $id)
     {
-        $sheet = HrAppraisal::with(['objectives', 'employee'])->findOrFail($id);
+        $sheet = HrAppraisal::with(['objectives', 'employee.manager.user'])->findOrFail($id);
         $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
         if (!$perms['can_return']) {
             return response()->json(['message' => 'This appraisal cannot be returned.'], 422);
         }
 
         $note = trim((string) $request->input('note', ''));
-        $sheet->update(['status' => HrAppraisal::STATUS_OPEN, 'submitted_at' => null]);
-
+        $target = (string) $request->input('target', 'employee');
         $monthLabel = Carbon::parse($sheet->period_month . '-01')->format('F Y');
+
+        // Final Appraiser returning a manager_reviewed sheet back to the Reporting Manager for revision
+        if (
+            $perms['is_final_appraiser']
+            && $sheet->status === HrAppraisal::STATUS_MANAGER_REVIEWED
+            && $target === 'manager'
+            && $this->hasDistinctReportingManager($sheet->employee)
+        ) {
+            $sheet->update([
+                'status'               => HrAppraisal::STATUS_SUBMITTED,
+                'manager_evaluated_at' => null,
+            ]);
+
+            $managerUser = $this->userForEmployee($sheet->employee->manager);
+            $this->notify(
+                $managerUser,
+                "Appraisal Returned by GM: {$sheet->employee->full_name}",
+                "GM returned {$sheet->employee->full_name}'s {$monthLabel} appraisal for revision." . ($note ? " Note: {$note}" : ''),
+                '/solar/hr/portal/appraisals?tab=team',
+                $sheet->id,
+                'warning'
+            );
+
+            return $this->sheetResponse($request, $sheet->employee, $sheet->fresh(), 'Returned to Reporting Manager for revision.');
+        }
+
+        $sheet->update([
+            'status'               => HrAppraisal::STATUS_OPEN,
+            'submitted_at'         => null,
+            'manager_evaluated_at' => null,
+        ]);
+
         $this->notify($this->userForEmployee($sheet->employee), 'Appraisal Returned',
             "Your {$monthLabel} appraisal was returned for updates." . ($note ? " Note: {$note}" : ''),
             '/solar/hr/portal/appraisals', $sheet->id, 'warning');
@@ -1064,13 +1458,19 @@ class HrAppraisalController extends Controller
         $sheet = HrAppraisal::with(['objectives', 'employee'])->findOrFail($id);
         $perms = $this->permissionsFor($request, $sheet, $sheet->employee);
         if (!$perms['can_reopen']) {
-            return response()->json(['message' => 'Only a finalized appraisal can be reopened.'], 422);
+            return response()->json(['message' => 'Only the designated Final Appraiser can reopen a finalized appraisal.'], 403);
         }
 
+        $reopenStatus = ($this->hasDistinctReportingManager($sheet->employee) && $sheet->manager_evaluated_at)
+            ? HrAppraisal::STATUS_MANAGER_REVIEWED
+            : HrAppraisal::STATUS_SUBMITTED;
+
         $sheet->update([
-            'status'       => HrAppraisal::STATUS_SUBMITTED,
-            'finalized_by' => null,
-            'finalized_at' => null,
+            'status'               => $reopenStatus,
+            'director_approved_by' => null,
+            'director_approved_at' => null,
+            'finalized_by'         => null,
+            'finalized_at'         => null,
         ]);
 
         return $this->sheetResponse($request, $sheet->employee, $sheet->fresh(), 'Appraisal reopened for changes.');
@@ -1149,7 +1549,7 @@ class HrAppraisalController extends Controller
         ]);
     }
 
-    /** POST appraisals/{id}/remind-appraiser — HR sends targeted reminder to the employee's Reporting Manager & Approval Managers */
+    /** POST appraisals/{id}/remind-appraiser — HR sends targeted reminder to the active stage owner (Reporting Manager or Final Appraiser) */
     public function remindAppraiserForSheet(Request $request, int $id)
     {
         $user = $request->user();
@@ -1158,51 +1558,52 @@ class HrAppraisalController extends Controller
         }
 
         $sheet = HrAppraisal::with(['employee.manager.user', 'evaluator.user'])->findOrFail($id);
-        $empName = $sheet->employee?->full_name ?? 'Employee';
+        $employee = $sheet->employee;
+        $empName = $employee?->full_name ?? 'Employee';
         $month = $sheet->period_month;
         $monthName = Carbon::parse($month . '-01')->format('F Y');
 
-        $recipients = collect();
+        $finalAppraiser = $employee ? $this->resolveFinalAppraiserFor($employee) : null;
+        $isPendingGm = $sheet->status === HrAppraisal::STATUS_MANAGER_REVIEWED;
 
-        // 1. Sheet Evaluator or Direct Reporting Manager
-        $appraiserEmp = $sheet->evaluator ?? $sheet->employee?->manager;
-        $targetUser = $this->userForEmployee($appraiserEmp);
-        if ($targetUser) {
-            $recipients->push($targetUser);
+        $targetEmp = null;
+        $roleLabel = 'Appraiser';
+        if ($isPendingGm) {
+            $targetEmp = $finalAppraiser;
+            $roleLabel = $finalAppraiser?->full_name ?? 'Final Appraiser (GM)';
+        } elseif ($employee && $this->hasDistinctReportingManager($employee)) {
+            $targetEmp = $employee->manager;
+            $roleLabel = $employee->manager?->full_name ?? 'Reporting Manager';
+        } else {
+            $targetEmp = $finalAppraiser;
+            $roleLabel = $finalAppraiser?->full_name ?? 'Final Appraiser (GM)';
         }
 
-        // 2. Approval Managers (Hasintha, Eranda, etc.)
-        $approvalSettings = HrSettingController::getApprovalManagerSettings();
-        $managerIds = array_map('intval', $approvalSettings['manager_user_ids'] ?? []);
-        $managerEmails = array_map(fn($e) => strtolower(trim((string) $e)), $approvalSettings['manager_emails'] ?? []);
-        $approvalUsers = User::where(function($q) use ($managerIds, $managerEmails) {
-            if (!empty($managerIds)) $q->whereIn('id', $managerIds);
-            if (!empty($managerEmails)) $q->orWhereIn('email', $managerEmails);
-            $q->orWhereIn('email', self::$directorEmails);
-        })->get();
-        $recipients = $recipients->concat($approvalUsers)->unique('id');
+        $targetUser = $this->userForEmployee($targetEmp);
+        if ($targetUser && (int) $targetUser->id !== (int) $employee?->user_id) {
+            $title = $isPendingGm
+                ? "🎯 HR Reminder: GM Finalization Pending for {$empName}"
+                : "🎯 HR Reminder: Evaluation Pending for {$empName}";
+            $body = $isPendingGm
+                ? "HR Reminder: {$empName}'s MBO sheet for {$monthName} has been reviewed by their Reporting Manager and is awaiting your finalization."
+                : "HR Reminder: {$empName} has submitted their MBO sheet for {$monthName}. Please review achievements, enter marks, and submit to GM.";
 
-        // Do not notify the employee themselves
-        $recipients = $recipients->filter(fn($u) => (int) $u->id !== (int) $sheet->employee?->user_id);
+            $this->notify(
+                $targetUser,
+                $title,
+                $body,
+                "/solar/hr/portal/appraisals?tab=team&employee_id={$sheet->employee_id}",
+                "mbo-nudge-{$sheet->id}-" . time(),
+                'warning'
+            );
 
-        if ($recipients->isNotEmpty()) {
-            foreach ($recipients as $u) {
-                $this->notify(
-                    $u,
-                    "🎯 HR Reminder: Evaluation Pending for {$empName}",
-                    "HR Reminder: {$empName} has submitted their MBO sheet for {$monthName}. Please review achievements and assign marks.",
-                    "/solar/hr/portal/appraisals?tab=team&employee_id={$sheet->employee_id}",
-                    "mbo-nudge-{$sheet->id}-" . time(),
-                    'warning'
-                );
-            }
             return response()->json([
-                'message' => "Reminder notification sent to Appraisers (Reporting Manager & Approval Managers) for {$empName}.",
+                'message' => "Reminder notification sent to {$roleLabel} for {$empName}.",
             ]);
         }
 
         return response()->json([
-            'message' => "No Appraiser accounts found for {$empName}.",
+            'message' => "No active Appraiser account found for {$empName}.",
         ], 422);
     }
 }

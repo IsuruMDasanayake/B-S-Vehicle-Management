@@ -13,9 +13,9 @@ const GRADE_INFO = {
   C:  { label: 'Unacceptable',        color: '#ef4444', bg: 'rgba(239,68,68,0.12)',  pay: '0%' },
 };
 
-export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, onClose }) => {
+export const PrintableScorecardModal = ({ appraisalId, appraisalData, canPrint = false, isOpen, onClose }) => {
   const user = useAuthStore(s => s.user);
-  const isAuthorized = user?.role === 'solar_hr_admin' || user?.role === 'super_admin';
+  const isAuthorized = canPrint || user?.role === 'solar_hr_admin' || user?.role === 'super_admin' || isLeaveApprovalManager(user);
 
   const [data, setData] = useState(appraisalData || null);
   const [loading, setLoading] = useState(!appraisalData);
@@ -135,6 +135,11 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
 
   const emp = data?.employee || appraisalData?.employee;
   const evaluator = data?.evaluator || appraisalData?.evaluator;
+  const finalAppraiser = data?.final_appraiser || appraisalData?.final_appraiser || evaluator;
+  const reportingManager = emp?.manager || null;
+  const statusLabel = data?.status === 'manager_reviewed'
+    ? 'Pending GM Finalization'
+    : (data?.status || '—');
   const gradeKey = data?.grade || appraisalData?.grade || 'A1';
   const gradeMeta = GRADE_INFO[gradeKey] || GRADE_INFO.A1;
 
@@ -144,7 +149,8 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
 
   const objectives = data?.objectives || [];
   const totalWeight = objectives.reduce((acc, o) => acc + (parseFloat(o.weight) || 0), 0);
-  const totalMarks = objectives.reduce((acc, o) => acc + (parseFloat(o.actual_marks) || 0), 0);
+  const totalActualMarks = objectives.reduce((acc, o) => acc + (parseFloat(o.actual_marks) || 0), 0);
+  const hasAnyActualMarks = objectives.some(o => o.actual_marks !== null && o.actual_marks !== undefined);
 
   return (
     <>
@@ -370,22 +376,23 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                       Period: {formattedMonth}
                     </div>
                     <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                      Status: <strong style={{ textTransform: 'capitalize' }}>{data.status}</strong>
+                      Status: <strong style={{ textTransform: 'capitalize' }}>{statusLabel}</strong>
                     </div>
                   </div>
                 </div>
 
                 {/* ── Employee Information Header ── */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '1rem', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '0.65rem 0.85rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.8rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 0.85fr', gap: '1rem', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '0.65rem 0.85rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.8rem' }}>
                   <div>
                     <div><strong>Employee Name:</strong> {emp?.full_name || '—'}</div>
                     <div><strong>Employee ID:</strong> {emp?.epf_no || emp?.employee_id || '—'}</div>
-                    <div><strong>Department:</strong> {emp?.department?.name || '—'}</div>
-                    <div><strong>Designation:</strong> {emp?.designation?.title || '—'}</div>
+                    <div><strong>Department:</strong> {emp?.department?.name || emp?.department || '—'}</div>
+                    <div><strong>Designation:</strong> {emp?.designation?.title || emp?.designation || '—'}</div>
                   </div>
                   <div>
-                    <div><strong>Appraiser:</strong> {evaluator?.full_name || (emp?.manager?.full_name ? `${emp.manager.full_name} / Approval Managers` : 'Reporting Manager & Approval Managers')}</div>
-                    <div><strong>Appraiser Role:</strong> {evaluator?.designation?.title || evaluator?.designation || (emp?.manager?.designation?.title || emp?.manager?.designation ? `${emp.manager.designation?.title || emp.manager.designation} / Approval Manager` : 'Reporting Manager / Approval Manager')}</div>
+                    <div><strong>Reporting Manager:</strong> {reportingManager?.full_name || '—'}</div>
+                    <div><strong>Appraiser (Finalizer):</strong> {finalAppraiser?.full_name || 'General Manager'}</div>
+                    <div><strong>Appraiser Role:</strong> {finalAppraiser?.designation?.title || finalAppraiser?.designation || 'General Manager / Project Director'}</div>
                     <div><strong>Cycle Month:</strong> {formattedMonth}</div>
                   </div>
                 </div>
@@ -395,29 +402,34 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                     <thead>
                       <tr style={{ background: '#f1f5f9', borderBottom: '1.5px solid #0f172a' }}>
-                        <th style={{ padding: '0.5rem 0.6rem', textAlign: 'left', fontWeight: 800, width: '24%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.5rem', textAlign: 'left', fontWeight: 800, width: '20%', borderRight: '1px solid #cbd5e1' }}>
                           Objective
                         </th>
-                        <th style={{ padding: '0.5rem 0.6rem', textAlign: 'left', fontWeight: 800, width: '26%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.5rem', textAlign: 'left', fontWeight: 800, width: '22%', borderRight: '1px solid #cbd5e1' }}>
                           Subtask
                         </th>
-                        <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, width: '7%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '6%', borderRight: '1px solid #cbd5e1' }}>
                           Target
                         </th>
-                        <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, width: '9%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
                           Deadline
                         </th>
-                        <th style={{ padding: '0.5rem 0.6rem', textAlign: 'left', fontWeight: 800, width: '18%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.5rem', textAlign: 'left', fontWeight: 800, width: '16%', borderRight: '1px solid #cbd5e1' }}>
                           Achievement
                         </th>
-                        <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '7%', borderRight: '1px solid #cbd5e1' }}>
                           Status
                         </th>
-                        <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '6%', borderRight: '1px solid #cbd5e1' }}>
                           Weight
                         </th>
-                        <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, width: '8%' }}>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '7.5%', borderRight: '1px solid #cbd5e1' }}>
                           Actual Marks
+                          <div style={{ fontSize: '0.62rem', fontWeight: 600, color: '#64748b' }}>(Line Mgr)</div>
+                        </th>
+                        <th style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, width: '7.5%', background: '#eff6ff' }}>
+                          Final Marks
+                          <div style={{ fontSize: '0.62rem', fontWeight: 700, color: '#0284c7' }}>(GM)</div>
                         </th>
                       </tr>
                     </thead>
@@ -518,21 +530,43 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                                 </td>
                               )}
 
-                              {/* 8. Actual Marks */}
+                              {/* 8. Actual Marks (Line Manager) */}
                               {isFirstRow && (
                                 <td
                                   rowSpan={rowCount}
                                   style={{
-                                    padding: '0.5rem 0.4rem',
+                                    padding: '0.5rem 0.35rem',
+                                    textAlign: 'center',
+                                    borderRight: '1px solid #cbd5e1',
+                                    borderBottom: '1.5px solid #0f172a',
+                                    verticalAlign: 'middle',
+                                    fontWeight: 800,
+                                    fontSize: '0.86rem',
+                                    color: '#4c1d95',
+                                    width: '7.5%',
+                                  }}
+                                >
+                                  {obj.actual_marks !== null && obj.actual_marks !== undefined ? obj.actual_marks : '—'}
+                                </td>
+                              )}
+
+                              {/* 9. Final Marks (GM) */}
+                              {isFirstRow && (
+                                <td
+                                  rowSpan={rowCount}
+                                  style={{
+                                    padding: '0.5rem 0.35rem',
                                     textAlign: 'center',
                                     borderBottom: '1.5px solid #0f172a',
                                     verticalAlign: 'middle',
                                     fontWeight: 900,
                                     fontSize: '0.9rem',
-                                    width: '8%',
+                                    color: '#0284c7',
+                                    background: '#f8fbff',
+                                    width: '7.5%',
                                   }}
                                 >
-                                  {obj.actual_marks !== null && obj.actual_marks !== undefined ? obj.actual_marks : '—'}
+                                  {obj.final_marks !== null && obj.final_marks !== undefined ? obj.final_marks : '—'}
                                 </td>
                               )}
                             </tr>
@@ -541,40 +575,52 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                       })}
 
                       {/* Comments & Deductions */}
-                      {/* Row 1: Appraiser Comments + Attendance Notes + Attendance Label + Marks */}
+                      {/* Row 1: Line Manager's Comments + Attendance Notes + Attendance Label + Max -10 + Actual col + Final col */}
                       <tr style={{ borderTop: '1.5px solid #0f172a', borderBottom: '1px solid #cbd5e1' }}>
-                        <td rowSpan={2} colSpan={4} style={{ padding: '0.6rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top', width: '66%' }}>
-                          <strong style={{ fontSize: '0.8rem', display: 'block', marginBottom: '0.2rem' }}>Appraiser's Comments</strong>
-                          <div style={{ fontSize: '0.78rem', color: '#334155' }}>
-                            {data.manager_comments || 'No remarks recorded.'}
+                        <td colSpan={4} style={{ padding: '0.55rem 0.6rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top' }}>
+                          <strong style={{ fontSize: '0.78rem', display: 'block', marginBottom: '0.18rem', color: '#4c1d95' }}>Line Manager's Comments</strong>
+                          <div style={{ fontSize: '0.76rem', color: '#334155', whiteSpace: 'pre-wrap' }}>
+                            {data.manager_comments || 'No line manager remarks recorded.'}
                           </div>
                         </td>
-                        <td style={{ padding: '0.5rem 0.6rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', fontSize: '0.76rem', width: '18%', color: data.attendance_deduction_notes ? '#0f172a' : '#94a3b8', fontStyle: data.attendance_deduction_notes ? 'normal' : 'italic' }}>
+                        <td style={{ padding: '0.5rem 0.5rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', fontSize: '0.74rem', color: data.attendance_deduction_notes ? '#0f172a' : '#94a3b8', fontStyle: data.attendance_deduction_notes ? 'normal' : 'italic' }}>
                           {data.attendance_deduction_notes || '—'}
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, textAlign: 'right', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', width: '8%' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, textAlign: 'right', verticalAlign: 'middle' }}>
                           Attendance
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', width: '8%', fontSize: '0.72rem', color: '#64748b' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', fontSize: '0.7rem', color: '#64748b' }}>
                           Max -10
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', width: '8%' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', color: '#cbd5e1' }}>
+                          —
+                        </td>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle', background: '#f8fbff' }}>
                           {data.attendance_deduction > 0 ? `-${data.attendance_deduction}` : '0'}
                         </td>
                       </tr>
 
-                      {/* Row 2: Misconduct Notes + Misconduct Label + Marks */}
+                      {/* Row 2: Appraiser's Comments (GM) + Misconduct Notes + Misconduct Label + Max -30 + Actual col + Final col */}
                       <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
-                        <td style={{ padding: '0.5rem 0.6rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', fontSize: '0.76rem', width: '18%', color: data.misconduct_deduction_notes ? '#0f172a' : '#94a3b8', fontStyle: data.misconduct_deduction_notes ? 'normal' : 'italic' }}>
+                        <td colSpan={4} style={{ padding: '0.55rem 0.6rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top' }}>
+                          <strong style={{ fontSize: '0.78rem', display: 'block', marginBottom: '0.18rem', color: '#0369a1' }}>Appraiser's Comments (GM)</strong>
+                          <div style={{ fontSize: '0.76rem', color: '#334155', whiteSpace: 'pre-wrap' }}>
+                            {data.director_comments || 'No appraiser remarks recorded.'}
+                          </div>
+                        </td>
+                        <td style={{ padding: '0.5rem 0.5rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', fontSize: '0.74rem', color: data.misconduct_deduction_notes ? '#0f172a' : '#94a3b8', fontStyle: data.misconduct_deduction_notes ? 'normal' : 'italic' }}>
                           {data.misconduct_deduction_notes || '—'}
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, textAlign: 'right', verticalAlign: 'middle', width: '8%' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, textAlign: 'right', verticalAlign: 'middle' }}>
                           Misconduct
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', width: '8%', fontSize: '0.72rem', color: '#64748b' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', fontSize: '0.7rem', color: '#64748b' }}>
                           Max -30
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle', width: '8%' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', color: '#cbd5e1' }}>
+                          —
+                        </td>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle', background: '#f8fbff' }}>
                           {data.misconduct_deduction > 0 ? `-${data.misconduct_deduction}` : '0'}
                         </td>
                       </tr>
@@ -584,29 +630,32 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                         <td colSpan={2} style={{ padding: '0.5rem 0.6rem', borderRight: '1px solid #cbd5e1' }}>
                           Total Weight: 100%
                         </td>
-                        <td colSpan={2} style={{ padding: '0.5rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.78rem' }}>
-                          Appraiser: {evaluator?.full_name || emp?.manager?.full_name || 'Reporting Manager & Approval Managers'}
+                        <td colSpan={2} style={{ padding: '0.5rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.76rem' }}>
+                          Appraiser: {finalAppraiser?.full_name || 'General Manager'}
                         </td>
                         <td colSpan={2} style={{ padding: '0.5rem 0.4rem', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 900 }}>
                           Total
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 800 }}>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 800 }}>
                           100%
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontSize: '1.1rem', fontWeight: 900, color: '#0284c7' }}>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 800, color: '#4c1d95' }}>
+                          {hasAnyActualMarks ? Math.round(totalActualMarks * 100) / 100 : '—'}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontSize: '1.1rem', fontWeight: 900, color: '#0284c7', background: '#eff6ff' }}>
                           {data.final_score}
                         </td>
                       </tr>
 
                       {/* Grade Row */}
                       <tr style={{ background: '#f1f5f9', fontWeight: 800 }}>
-                        <td colSpan={5} style={{ padding: '0.5rem 0.6rem', borderRight: '1px solid #cbd5e1', fontSize: '0.76rem' }}>
+                        <td colSpan={6} style={{ padding: '0.5rem 0.6rem', borderRight: '1px solid #cbd5e1', fontSize: '0.74rem' }}>
                           Variable Performance Pay: <strong>{data.variable_pay_adjustment || '100%'}</strong> ({data.performance_level || gradeMeta.label})
                         </td>
-                        <td colSpan={2} style={{ padding: '0.5rem 0.4rem', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 900, fontSize: '0.78rem' }}>
+                        <td colSpan={2} style={{ padding: '0.5rem 0.4rem', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 900, fontSize: '0.76rem' }}>
                           Monthly Performance Grade
                         </td>
-                        <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontSize: '1.2rem', fontWeight: 900, color: gradeMeta.color }}>
+                        <td style={{ padding: '0.5rem 0.35rem', textAlign: 'center', fontSize: '1.2rem', fontWeight: 900, color: gradeMeta.color }}>
                           {data.grade || 'A1'}
                         </td>
                       </tr>
@@ -620,22 +669,30 @@ export const PrintableScorecardModal = ({ appraisalId, appraisalData, isOpen, on
                 </p>
 
                 {/* ── Signatures ── */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.5rem', paddingTop: '2.5rem', borderTop: '1px solid #cbd5e1', textAlign: 'center', fontSize: '0.75rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: reportingManager && finalAppraiser && reportingManager.id !== finalAppraiser.id ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)', gap: '1.25rem', paddingTop: '2.5rem', borderTop: '1px solid #cbd5e1', textAlign: 'center', fontSize: '0.74rem' }}>
                   <div>
                     <div style={{ borderBottom: '1px solid #0f172a', marginBottom: '0.4rem', height: '24px' }}></div>
                     <strong>{emp?.full_name || 'Employee'}</strong>
                     <div style={{ color: '#64748b' }}>Employee Signature & Date</div>
                   </div>
 
+                  {reportingManager && finalAppraiser && reportingManager.id !== finalAppraiser.id && (
+                    <div>
+                      <div style={{ borderBottom: '1px solid #0f172a', marginBottom: '0.4rem', height: '24px' }}></div>
+                      <strong>{reportingManager.full_name}</strong>
+                      <div style={{ color: '#64748b' }}>Reporting Manager Signature</div>
+                    </div>
+                  )}
+
                   <div>
                     <div style={{ borderBottom: '1px solid #0f172a', marginBottom: '0.4rem', height: '24px' }}></div>
-                    <strong>{evaluator?.full_name || emp?.manager?.full_name || 'Reporting Manager & Approval Managers'}</strong>
-                    <div style={{ color: '#64748b' }}>Appraiser / Reporting Manager Signature</div>
+                    <strong>{finalAppraiser?.full_name || 'General Manager'}</strong>
+                    <div style={{ color: '#64748b' }}>Final Appraiser Signature</div>
                   </div>
 
                   <div>
                     <div style={{ borderBottom: '1px solid #0f172a', marginBottom: '0.4rem', height: '24px' }}></div>
-                    <strong>HR Admin / Management</strong>
+                    <strong>HR Administration</strong>
                     <div style={{ color: '#64748b' }}>Official HR Sign-off</div>
                   </div>
                 </div>
