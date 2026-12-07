@@ -10,12 +10,13 @@ import useAuthStore from '../../../../store/authStore';
 import AppraisalSheet from './AppraisalSheet';
 
 const STATUS_PILLS = [
-  { key: '',             label: 'All Staff' },
-  { key: 'not_assigned', label: 'Not Assigned' },
-  { key: 'open',         label: 'In Progress (Open)' },
-  { key: 'submitted',    label: 'Ready for Marks (Submitted)' },
-  { key: 'finalized',    label: 'Finalized' },
-  { key: 'hr_pending',   label: 'Pending HR Review' },
+  { key: '',                 label: 'All Staff' },
+  { key: 'not_assigned',     label: 'Not Assigned' },
+  { key: 'open',             label: 'In Progress (Open)' },
+  { key: 'submitted',        label: 'Ready for Marks (Submitted)' },
+  { key: 'manager_reviewed', label: 'Pending GM Finalization' },
+  { key: 'finalized',        label: 'Finalized' },
+  { key: 'hr_pending',       label: 'Pending HR Review' },
 ];
 
 const GRADE_COLORS = {
@@ -127,7 +128,7 @@ export const AppraisalBoard = ({ isHrView = false }) => {
   };
 
   const rows = boardData?.rows || [];
-  const summary = boardData?.summary || { total: 0, not_assigned: 0, open: 0, submitted: 0, finalized: 0, hr_pending: 0 };
+  const summary = boardData?.summary || { total: 0, not_assigned: 0, open: 0, submitted: 0, manager_reviewed: 0, finalized: 0, hr_pending: 0 };
 
   // Filter rows locally by status filter
   const filteredRows = useMemo(() => {
@@ -236,6 +237,14 @@ export const AppraisalBoard = ({ isHrView = false }) => {
         </div>
 
         <div
+          onClick={() => setStatusFilter(statusFilter === 'manager_reviewed' ? '' : 'manager_reviewed')}
+          style={{ background: '#fff', padding: '0.85rem', borderRadius: '12px', border: statusFilter === 'manager_reviewed' ? '2px solid #7c3aed' : '1px solid var(--surface-2)', textAlign: 'center', cursor: 'pointer' }}
+        >
+          <div style={{ fontSize: '0.7rem', color: '#6d28d9', fontWeight: 600 }}>Pending GM</div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#6d28d9' }}>{summary.manager_reviewed || 0}</div>
+        </div>
+
+        <div
           onClick={() => setStatusFilter(statusFilter === 'finalized' ? '' : 'finalized')}
           style={{ background: '#fff', padding: '0.85rem', borderRadius: '12px', border: statusFilter === 'finalized' ? '2px solid #10b981' : '1px solid var(--surface-2)', textAlign: 'center', cursor: 'pointer' }}
         >
@@ -313,11 +322,12 @@ export const AppraisalBoard = ({ isHrView = false }) => {
           </div>
         ) : (
           <div className="portal-table-scroll" style={{ width: '100%' }}>
-            <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+            <table style={{ width: '100%', minWidth: '900px', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid var(--surface-2)', color: 'var(--text-muted)', textTransform: 'uppercase', fontSize: '0.68rem', letterSpacing: '0.04em' }}>
                   <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Employee</th>
-                  <th style={{ padding: '0.75rem 0.75rem', textAlign: 'left' }}>Reporting Manager & Appraisers</th>
+                  <th style={{ padding: '0.75rem 0.75rem', textAlign: 'left' }}>Reporting Manager</th>
+                  <th style={{ padding: '0.75rem 0.75rem', textAlign: 'left' }}>Appraiser</th>
                   <th style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>Objectives</th>
                   <th style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>Status</th>
                   <th style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>Marks</th>
@@ -331,8 +341,11 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                 {filteredRows.map(({ employee: emp, sheet }) => {
                   const hasSheet = Boolean(sheet && sheet.objectives_count > 0);
                   const isFinal = sheet?.status === 'finalized';
-                  const managerName = emp.manager?.full_name || emp.appraiser?.full_name || null;
-                  const managerTitle = emp.manager?.designation || emp.appraiser?.designation || null;
+                  const isPendingGm = sheet?.status === 'manager_reviewed';
+                  const hasDistinctManager = Boolean(emp.manager && emp.appraiser && emp.manager.id !== emp.appraiser.id);
+                  const nudgeTargetName = isPendingGm
+                    ? (emp.appraiser?.full_name || 'GM')
+                    : (hasDistinctManager ? emp.manager.full_name : (emp.appraiser?.full_name || emp.manager?.full_name || 'Appraiser'));
 
                   return (
                     <tr
@@ -344,7 +357,7 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                       {/* Employee Info */}
                       <td style={{ padding: '0.75rem 1rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                          <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.78rem' }}>
+                          <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.78rem', flexShrink: 0 }}>
                             {emp.full_name?.charAt(0) || 'E'}
                           </div>
                           <div>
@@ -356,35 +369,40 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                         </div>
                       </td>
 
-                      {/* Reporting Manager & Appraisers */}
+                      {/* Column 1: Reporting Manager */}
                       <td style={{ padding: '0.75rem 0.75rem' }}>
-                        {emp.evaluator ? (
+                        {emp.manager ? (
                           <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                              <span style={{ fontWeight: 700, fontSize: '0.78rem', color: '#0f172a' }}>{emp.evaluator.full_name}</span>
-                              <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.35rem', borderRadius: '4px', background: '#e0f2fe', color: '#0369a1' }}>EVALUATOR</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700, fontSize: '0.78rem', color: '#0f172a' }}>{emp.manager.full_name}</span>
+                              {hasDistinctManager && (isPendingGm || isFinal) && sheet?.manager_evaluated_at && (
+                                <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '0.1rem 0.35rem', borderRadius: '4px', background: '#dcfce7', color: '#15803d' }}>
+                                  REVIEWED
+                                </span>
+                              )}
                             </div>
-                            {emp.manager && emp.manager.id !== emp.evaluator.id ? (
-                              <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Line Mgr: {emp.manager.full_name}</div>
-                            ) : (
-                              <div style={{ fontSize: '0.68rem', color: '#64748b' }}>{emp.evaluator.designation || 'Appraiser'}</div>
-                            )}
-                          </div>
-                        ) : emp.manager ? (
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: '0.78rem', color: '#1e293b' }}>
-                              {emp.manager.full_name}
-                              <span style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 500, marginLeft: '0.3rem' }}>(Line Mgr)</span>
-                            </div>
-                            <div style={{ fontSize: '0.68rem', color: '#0284c7', fontWeight: 600 }}>
-                              &amp; Approval Managers
+                            <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                              {emp.manager.designation || 'Reporting Manager'}
                             </div>
                           </div>
                         ) : (
+                          <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>—</span>
+                        )}
+                      </td>
+
+                      {/* Column 2: Final Appraiser (GM / CEO for GM) */}
+                      <td style={{ padding: '0.75rem 0.75rem' }}>
+                        {emp.appraiser ? (
                           <div>
-                            <div style={{ fontWeight: 700, fontSize: '0.78rem', color: '#0284c7' }}>Approval Managers</div>
-                            <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Hasintha / Eranda (HR)</div>
+                            <div style={{ fontWeight: 700, fontSize: '0.78rem', color: '#0f172a' }}>
+                              {emp.appraiser.full_name}
+                            </div>
+                            <div style={{ fontSize: '0.68rem', color: '#0284c7', fontWeight: 600 }}>
+                              {emp.appraiser.designation || 'Final Appraiser'}
+                            </div>
                           </div>
+                        ) : (
+                          <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>—</span>
                         )}
                       </td>
 
@@ -409,19 +427,50 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                           borderRadius: '999px',
                           fontSize: '0.7rem',
                           fontWeight: 700,
-                          background: isFinal ? '#dcfce7' : sheet?.status === 'submitted' ? '#fef3c7' : hasSheet ? '#e0f2fe' : '#f1f5f9',
-                          color: isFinal ? '#15803d' : sheet?.status === 'submitted' ? '#b45309' : hasSheet ? '#0369a1' : '#64748b'
+                          background: isFinal
+                            ? '#dcfce7'
+                            : isPendingGm
+                              ? '#ede9fe'
+                              : sheet?.status === 'submitted'
+                                ? '#fef3c7'
+                                : hasSheet
+                                  ? '#e0f2fe'
+                                  : '#f1f5f9',
+                          color: isFinal
+                            ? '#15803d'
+                            : isPendingGm
+                              ? '#6d28d9'
+                              : sheet?.status === 'submitted'
+                                ? '#b45309'
+                                : hasSheet
+                                  ? '#0369a1'
+                                  : '#64748b'
                         }}>
-                          {isFinal ? 'Finalized' : sheet?.status === 'submitted' ? 'Ready for Marks' : hasSheet ? 'In Progress' : 'Not Assigned'}
+                          {isFinal
+                            ? 'Finalized'
+                            : isPendingGm
+                              ? 'Pending GM'
+                              : sheet?.status === 'submitted'
+                                ? 'Ready for Marks'
+                                : hasSheet
+                                  ? 'In Progress'
+                                  : 'Not Assigned'}
                         </span>
                       </td>
 
-                      {/* Marks Entered */}
+                      {/* Marks Entered (LM Actual / GM Final) */}
                       <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
                         {hasSheet ? (
-                          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: sheet.marks_entered === sheet.objectives_count ? '#15803d' : '#f59e0b' }}>
-                            {sheet.marks_entered}/{sheet.objectives_count}
-                          </span>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', fontSize: '0.72rem', fontWeight: 700 }}>
+                            {hasDistinctManager && (
+                              <span style={{ color: (sheet.actual_marks_entered ?? 0) === sheet.objectives_count ? '#6d28d9' : '#94a3b8' }}>
+                                LM: {sheet.actual_marks_entered ?? 0}/{sheet.objectives_count}
+                              </span>
+                            )}
+                            <span style={{ color: (sheet.final_marks_entered ?? sheet.marks_entered ?? 0) === sheet.objectives_count ? '#15803d' : '#f59e0b' }}>
+                              GM: {sheet.final_marks_entered ?? sheet.marks_entered ?? 0}/{sheet.objectives_count}
+                            </span>
+                          </div>
                         ) : '—'}
                       </td>
 
@@ -457,12 +506,14 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                       {/* Action */}
                       <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', justifyContent: 'flex-end' }}>
-                          {isHr && sheet?.status === 'submitted' && (
+                          {isHr && (sheet?.status === 'submitted' || sheet?.status === 'manager_reviewed') && (
                             <button
                               type="button"
-                              onClick={() => handleRemindAppraiser(sheet.id, emp.full_name, managerName)}
+                              onClick={() => handleRemindAppraiser(sheet.id, emp.full_name, nudgeTargetName)}
                               className="btn btn-sm"
-                              title={`Send reminder to ${managerName || 'Reporting Manager'} to evaluate ${emp.full_name}`}
+                              title={isPendingGm
+                                ? `Send reminder to ${nudgeTargetName} to finalize ${emp.full_name}'s appraisal`
+                                : `Send reminder to ${nudgeTargetName} to evaluate ${emp.full_name}`}
                               style={{
                                 fontSize: '0.72rem',
                                 padding: '0.35rem 0.65rem',
@@ -477,7 +528,7 @@ export const AppraisalBoard = ({ isHrView = false }) => {
                               }}
                             >
                               <BellRing size={12} color="#9333ea" />
-                              <span>Nudge {managerName ? managerName.split(' ')[0] : 'Manager'}</span>
+                              <span>Nudge {nudgeTargetName ? nudgeTargetName.split(' ')[0] : 'Manager'}</span>
                             </button>
                           )}
                           <button

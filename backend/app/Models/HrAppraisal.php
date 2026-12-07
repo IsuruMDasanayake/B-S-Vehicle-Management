@@ -39,10 +39,11 @@ class HrAppraisal extends Model
         'finalized_at',
     ];
 
-    // Simplified workflow statuses
-    public const STATUS_OPEN      = 'open';
-    public const STATUS_SUBMITTED = 'submitted';
-    public const STATUS_FINALIZED = 'finalized';
+    // 3-stage workflow statuses: open -> submitted -> manager_reviewed -> finalized
+    public const STATUS_OPEN             = 'open';
+    public const STATUS_SUBMITTED        = 'submitted';
+    public const STATUS_MANAGER_REVIEWED = 'manager_reviewed';
+    public const STATUS_FINALIZED        = 'finalized';
 
     protected $casts = [
         'objective_score'      => 'decimal:2',
@@ -98,16 +99,16 @@ class HrAppraisal extends Model
     /**
      * Recompute objective score, final score, grade, and variable pay adjustment.
      *
-     * Total = Σ Actual Marks (each given out of its weight) − Attendance − Misconduct
+     * Total = Σ GM Final Marks (each given out of its weight) − Attendance − Misconduct
      */
     public function recalculateScores(): void
     {
-        // 1. Objective score = sum of actual marks (already out of weight)
+        // 1. Objective score = sum of GM's final marks (already out of weight)
         $this->load('objectives');
         $objScore = 0;
         foreach ($this->objectives as $obj) {
-            if ($obj->actual_marks !== null) {
-                $objScore += (float) $obj->actual_marks;
+            if ($obj->final_marks !== null) {
+                $objScore += (float) $obj->final_marks;
             }
         }
         $this->objective_score = round(min(100, max(0, $objScore)), 2);

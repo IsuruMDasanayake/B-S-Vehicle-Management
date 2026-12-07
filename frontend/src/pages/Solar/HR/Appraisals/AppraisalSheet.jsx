@@ -19,10 +19,11 @@ const GRADE_CONFIG = {
 };
 
 const STATUS_BADGES = {
-  not_assigned: { label: 'Not Assigned', bg: '#f1f5f9', color: '#64748b' },
-  open:         { label: 'Open · In Progress', bg: '#e0f2fe', color: '#0369a1' },
-  submitted:    { label: 'Submitted by Employee', bg: '#fef3c7', color: '#b45309' },
-  finalized:    { label: 'Finalized', bg: '#dcfce7', color: '#15803d' },
+  not_assigned:     { label: 'Not Assigned', bg: '#f1f5f9', color: '#64748b' },
+  open:             { label: 'Open · In Progress', bg: '#e0f2fe', color: '#0369a1' },
+  submitted:        { label: 'Submitted by Employee', bg: '#fef3c7', color: '#b45309' },
+  manager_reviewed: { label: 'Pending GM Finalization', bg: '#ede9fe', color: '#6d28d9' },
+  finalized:        { label: 'Finalized', bg: '#dcfce7', color: '#15803d' },
 };
 
 /**
@@ -45,7 +46,8 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
   // Editable local state
   const [objectives, setObjectives] = useState([]);
   const [employeeComments, setEmployeeComments] = useState('');
-  const [appraiserComments, setAppraiserComments] = useState('');
+  const [managerComments, setManagerComments] = useState('');
+  const [directorComments, setDirectorComments] = useState('');
   const [attendanceDed, setAttendanceDed] = useState(0);
   const [attendanceNotes, setAttendanceNotes] = useState('');
   const [misconductDed, setMisconductDed] = useState(0);
@@ -61,14 +63,18 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
   const [revisions, setRevisions] = useState([]);
   const [loadingRevisions, setLoadingRevisions] = useState(false);
 
-  // Return to employee modal
+  // Return to employee / reporting manager modal
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [returnNote, setReturnNote] = useState('');
+  const [returnTarget, setReturnTarget] = useState('employee');
 
   // Printable Scorecard Modal
   const [scorecardOpen, setScorecardOpen] = useState(false);
 
-  // Finalize confirmation modal
+  // Submit to GM confirmation modal (Reporting Manager -> GM)
+  const [submitToGmModalOpen, setSubmitToGmModalOpen] = useState(false);
+
+  // Finalize confirmation modal (GM / Final Appraiser only)
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false);
 
   // Reopen confirmation modal
@@ -122,11 +128,12 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
           achievement: o.achievement || '',
           status: o.status || 'not_started',
           actual_marks: o.actual_marks !== null && o.actual_marks !== undefined ? parseFloat(o.actual_marks) : '',
+          final_marks: o.final_marks !== null && o.final_marks !== undefined ? parseFloat(o.final_marks) : '',
         };
       });
 
-      // If appraiser opening an unassigned sheet, prep 3 blank objective rows with default weights (40%, 30%, 30%)
-      if (objs.length === 0 && d.permissions?.is_appraiser) {
+      // If Reporting Manager or Final Appraiser opens an unassigned sheet, prep 3 blank objective rows with default weights (40%, 30%, 30%)
+      if (objs.length === 0 && d.permissions?.can_edit_objectives) {
         setObjectives([
           {
             id: null,
@@ -140,6 +147,7 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
             achievement: '',
             status: 'not_started',
             actual_marks: '',
+            final_marks: '',
           },
           {
             id: null,
@@ -153,6 +161,7 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
             achievement: '',
             status: 'not_started',
             actual_marks: '',
+            final_marks: '',
           },
           {
             id: null,
@@ -166,6 +175,7 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
             achievement: '',
             status: 'not_started',
             actual_marks: '',
+            final_marks: '',
           }
         ]);
         setEditingObjectives(true);
@@ -175,7 +185,8 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
       }
 
       setEmployeeComments(sheet?.employee_comments || '');
-      setAppraiserComments(sheet?.manager_comments || '');
+      setManagerComments(sheet?.manager_comments || '');
+      setDirectorComments(sheet?.director_comments || '');
       setAttendanceDed(sheet?.attendance_deduction !== null && sheet?.attendance_deduction !== undefined ? parseFloat(sheet.attendance_deduction) : 0);
       setAttendanceNotes(sheet?.attendance_deduction_notes || '');
       setMisconductDed(sheet?.misconduct_deduction !== null && sheet?.misconduct_deduction !== undefined ? parseFloat(sheet.misconduct_deduction) : 0);
@@ -208,10 +219,23 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     }, 0) * 100) / 100;
   }, [objectives]);
 
+  const totalFinalMarks = useMemo(() => {
+    return Math.round(objectives.reduce((sum, o) => {
+      const m = parseFloat(o.final_marks);
+      return sum + (!isNaN(m) ? m : 0);
+    }, 0) * 100) / 100;
+  }, [objectives]);
+
+  const hasAnyActualMarks = useMemo(
+    () => objectives.some(o => o.actual_marks !== '' && o.actual_marks !== null && !isNaN(parseFloat(o.actual_marks))),
+    [objectives]
+  );
+
+  // Final Score & Monthly Performance Grade are strictly calculated from GM's Final Marks minus HR deductions
   const liveFinalScore = useMemo(() => {
-    const raw = totalActualMarks - (parseFloat(attendanceDed) || 0) - (parseFloat(misconductDed) || 0);
+    const raw = totalFinalMarks - (parseFloat(attendanceDed) || 0) - (parseFloat(misconductDed) || 0);
     return Math.max(0, Math.min(100, Math.round(raw * 100) / 100));
-  }, [totalActualMarks, attendanceDed, misconductDed]);
+  }, [totalFinalMarks, attendanceDed, misconductDed]);
 
   const liveGrade = useMemo(() => {
     if (liveFinalScore >= 96) return 'S1';
@@ -298,6 +322,7 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
       achievement: '',
       status: 'not_started',
       actual_marks: '',
+      final_marks: '',
     }]);
   };
 
@@ -440,13 +465,17 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     }
   };
 
-  // ── Hasintha: Save Marks ───────────────────────────────────────────────────
+  // ── Save Marks (Line Manager saves actual_marks + manager_comments; GM saves final_marks + director_comments) ─
   const handleSaveMarks = async () => {
     if (!sheet) return;
     // Validate marks against weight
     for (const o of objectives) {
-      if (o.actual_marks !== '' && o.actual_marks !== null && parseFloat(o.actual_marks) > parseFloat(o.weight)) {
-        toast.error(`Marks for "${o.title}" cannot exceed its weight (${o.weight}).`);
+      if (permissions.can_edit_actual_marks && o.actual_marks !== '' && o.actual_marks !== null && parseFloat(o.actual_marks) > parseFloat(o.weight)) {
+        toast.error(`Actual Marks for "${o.title}" cannot exceed its weight (${o.weight}).`);
+        return;
+      }
+      if (permissions.can_edit_final_marks && o.final_marks !== '' && o.final_marks !== null && parseFloat(o.final_marks) > parseFloat(o.weight)) {
+        toast.error(`Final Marks for "${o.title}" cannot exceed its weight (${o.weight}).`);
         return;
       }
     }
@@ -454,15 +483,26 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     setSaving(true);
     try {
       const payload = {
-        objectives: objectives.map(o => ({
-          id: o.id,
-          actual_marks: o.actual_marks !== '' && o.actual_marks !== null ? parseFloat(o.actual_marks) : null,
-        })),
-        appraiser_comments: appraiserComments,
+        objectives: objectives.map(o => {
+          const item = { id: o.id };
+          if (permissions.can_edit_actual_marks) {
+            item.actual_marks = o.actual_marks !== '' && o.actual_marks !== null ? parseFloat(o.actual_marks) : null;
+          }
+          if (permissions.can_edit_final_marks) {
+            item.final_marks = o.final_marks !== '' && o.final_marks !== null ? parseFloat(o.final_marks) : null;
+          }
+          return item;
+        }),
       };
+      if (permissions.can_edit_actual_marks) {
+        payload.manager_comments = managerComments;
+      }
+      if (permissions.can_edit_final_marks) {
+        payload.director_comments = directorComments;
+      }
 
       const res = await api.put(`/hr/appraisals/${sheet.id}/marks`, payload);
-      toast.success(res.data?.message || 'Actual marks recorded successfully');
+      toast.success(res.data?.message || 'Marks recorded successfully');
       setData(res.data);
       if (onSheetUpdated) onSheetUpdated();
       loadSheet();
@@ -471,6 +511,15 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     } finally {
       setSaving(false);
     }
+  };
+
+  // Convenience helper for GM: copy Line Manager's Actual Marks into GM's Final Marks column
+  const handleCopyLineManagerMarksToFinal = () => {
+    setObjectives(prev => prev.map(o => ({
+      ...o,
+      final_marks: o.actual_marks !== '' && o.actual_marks !== null ? o.actual_marks : o.final_marks,
+    })));
+    toast.success("Copied Line Manager's Actual Marks to Final Marks.");
   };
 
   // ── HR: Save Deductions ────────────────────────────────────────────────────
@@ -525,14 +574,59 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     }
   };
 
-  // ── Hasintha: Finalize ─────────────────────────────────────────────────────
+  // ── Reporting Manager: Submit to GM (Final Appraiser) ──────────────────────
+  const handleInitiateSubmitToGm = () => {
+    if (!sheet) return;
+    for (const o of objectives) {
+      if (o.actual_marks === '' || o.actual_marks === null) {
+        toast.error('Please enter Actual Marks for every objective before submitting to the GM.');
+        return;
+      }
+      if (parseFloat(o.actual_marks) > parseFloat(o.weight)) {
+        toast.error(`Actual Marks for "${o.title}" cannot exceed its weight (${o.weight}).`);
+        return;
+      }
+    }
+    setSubmitToGmModalOpen(true);
+  };
+
+  const handleExecuteSubmitToGm = async () => {
+    if (!sheet) return;
+    setSaving(true);
+    try {
+      const payload = {
+        objectives: objectives.map(o => ({
+          id: o.id,
+          actual_marks: o.actual_marks !== '' && o.actual_marks !== null ? parseFloat(o.actual_marks) : null,
+        })),
+        manager_comments: managerComments,
+      };
+      const res = await api.post(`/hr/appraisals/${sheet.id}/submit-to-gm`, payload);
+      toast.success(res.data?.message || 'Submitted to GM for final review and finalization.');
+      setSubmitToGmModalOpen(false);
+      setData(res.data);
+      if (onSheetUpdated) onSheetUpdated();
+      loadSheet();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to submit to GM');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── Final Appraiser (GM / CEO for GM): Finalize ────────────────────────────
   const handleInitiateFinalize = () => {
     if (!sheet) return;
-    // Check all marks
-    const unassignedMarks = objectives.some(o => o.actual_marks === '' || o.actual_marks === null);
-    if (unassignedMarks) {
-      toast.error('Please enter Actual Marks for every objective before finalizing.');
-      return;
+    // Check all GM Final Marks
+    for (const o of objectives) {
+      if (o.final_marks === '' || o.final_marks === null) {
+        toast.error('Please enter Final Marks (GM) for every objective before finalizing.');
+        return;
+      }
+      if (parseFloat(o.final_marks) > parseFloat(o.weight)) {
+        toast.error(`Final Marks for "${o.title}" cannot exceed its weight (${o.weight}).`);
+        return;
+      }
     }
     setFinalizeModalOpen(true);
   };
@@ -541,7 +635,14 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     if (!sheet) return;
     setSaving(true);
     try {
-      const res = await api.post(`/hr/appraisals/${sheet.id}/finalize`);
+      const payload = {
+        objectives: objectives.map(o => ({
+          id: o.id,
+          final_marks: o.final_marks !== '' && o.final_marks !== null ? parseFloat(o.final_marks) : null,
+        })),
+        director_comments: directorComments,
+      };
+      const res = await api.post(`/hr/appraisals/${sheet.id}/finalize`, payload);
       toast.success(res.data?.message || 'Appraisal officially finalized!');
       setFinalizeModalOpen(false);
       setData(res.data);
@@ -554,13 +655,24 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
     }
   };
 
-  // ── Hasintha: Return to employee ───────────────────────────────────────────
+  // ── Return to Reporting Manager or Employee ────────────────────────────────
+  const handleOpenReturnModal = () => {
+    const hasDistinctMgr = Boolean(employee?.manager && appraiser && employee.manager.id !== appraiser.id);
+    if (permissions.is_final_appraiser && sheet?.status === 'manager_reviewed' && hasDistinctMgr) {
+      setReturnTarget('manager');
+    } else {
+      setReturnTarget('employee');
+    }
+    setReturnNote('');
+    setReturnModalOpen(true);
+  };
+
   const handleReturnToEmployee = async () => {
     if (!sheet) return;
     setSaving(true);
     try {
-      const res = await api.post(`/hr/appraisals/${sheet.id}/return`, { note: returnNote });
-      toast.success(res.data?.message || 'Appraisal returned to employee for updates.');
+      const res = await api.post(`/hr/appraisals/${sheet.id}/return`, { note: returnNote, target: returnTarget });
+      toast.success(res.data?.message || (returnTarget === 'manager' ? 'Appraisal returned to Reporting Manager.' : 'Appraisal returned to employee for updates.'));
       setReturnModalOpen(false);
       setData(res.data);
       if (onSheetUpdated) onSheetUpdated();
@@ -635,7 +747,9 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
   // Permissions convenience
   const canEditObj = permissions.can_edit_objectives && editingObjectives;
   const canEditAch = permissions.can_edit_achievements;
-  const canEditMarks = permissions.can_edit_marks && !isFinalized;
+  const canEditActualMarks = Boolean(permissions.can_edit_actual_marks) && !isFinalized;
+  const canEditFinalMarks = Boolean(permissions.can_edit_final_marks) && !isFinalized;
+  const canEditMarks = canEditActualMarks || canEditFinalMarks;
   const canEditDed = permissions.can_edit_deductions;
   const canPrint = Boolean(permissions.can_print ?? permissions.is_hr);
 
@@ -692,59 +806,106 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
         </div>
       </div>
 
-      {/* ── Employee & Appraiser Header Pill ───────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem', background: '#f8fafc', padding: '0.85rem 1.1rem', borderRadius: '12px', marginBottom: '1.25rem', border: '1px solid #e2e8f0' }}>
+      {/* ── Employee, Reporting Manager & Final Appraiser Header Pill ──────── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', background: '#f8fafc', padding: '0.85rem 1.1rem', borderRadius: '12px', marginBottom: '1.25rem', border: '1px solid #e2e8f0' }}>
+        {/* 1. Employee */}
         <div>
           <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>Employee</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.2rem' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.8rem' }}>
+            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.8rem', flexShrink: 0 }}>
               {employee?.full_name?.charAt(0) || 'E'}
             </div>
             <div>
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--dark)' }}>{employee?.full_name}</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--dark)' }}>{employee?.full_name}</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                 {employee?.epf_no || employee?.employee_id ? `${employee.epf_no || employee.employee_id} · ` : ''}{employee?.designation || 'Staff'} {employee?.department ? `(${employee.department})` : ''}
               </div>
             </div>
           </div>
         </div>
 
+        {/* 2. Reporting Manager */}
         <div>
           <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>
-            Appraiser (Reporting Manager &amp; Approval Managers)
+            Reporting Manager
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.2rem' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#8b5cf6', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.8rem' }}>
-              {(data?.evaluator?.full_name || appraiser?.full_name || employee?.manager?.full_name)?.charAt(0) || 'A'}
+            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: employee?.manager ? '#6366f1' : '#cbd5e1', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.8rem', flexShrink: 0 }}>
+              {employee?.manager?.full_name?.charAt(0) || '—'}
             </div>
             <div>
-              {data?.evaluator ? (
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--dark)' }}>{data.evaluator.full_name}</span>
-                    <span style={{ fontSize: '0.62rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '4px', background: '#dbeafe', color: '#1d4ed8' }}>EVALUATOR</span>
+              {employee?.manager ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--dark)' }}>{employee.manager.full_name}</span>
+                    {(sheet?.status === 'manager_reviewed' || isFinalized) && sheet?.manager_evaluated_at && appraiser?.id !== employee.manager.id && (
+                      <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.35rem', borderRadius: '4px', background: '#dcfce7', color: '#15803d' }}>
+                        REVIEWED
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                    {data.evaluator.designation || 'Appraiser'} {employee?.manager?.full_name && employee.manager.full_name !== data.evaluator.full_name ? `· Line Mgr: ${employee.manager.full_name}` : ''}
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                    {employee.manager.designation || 'Reporting Manager'}
                   </div>
-                </div>
+                </>
               ) : (
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--dark)' }}>
-                    {employee?.manager?.full_name || 'Reporting Manager'} &amp; Approval Managers
-                  </div>
-                  <div style={{ fontSize: '0.74rem', color: '#0284c7', fontWeight: 500 }}>
-                    Appraisers: {employee?.manager?.full_name ? `${employee.manager.full_name} · ` : ''}Hasintha Rathnayaka, Eranda Kumara
-                  </div>
-                </div>
+                <div style={{ fontSize: '0.82rem', color: '#94a3b8', fontStyle: 'italic' }}>No direct reporting manager</div>
               )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Final Appraiser */}
+        <div>
+          <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>
+            Appraiser (Finalizer)
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.2rem' }}>
+            <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#8b5cf6', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.8rem', flexShrink: 0 }}>
+              {appraiser?.full_name?.charAt(0) || 'A'}
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--dark)' }}>
+                  {appraiser?.full_name || 'General Manager'}
+                </span>
+                <span style={{ fontSize: '0.6rem', fontWeight: 800, padding: '0.1rem 0.35rem', borderRadius: '4px', background: '#ede9fe', color: '#6d28d9' }}>
+                  FINAL APPRAISER
+                </span>
+              </div>
+              <div style={{ fontSize: '0.73rem', color: '#0284c7', fontWeight: 500 }}>
+                {appraiser?.designation || 'General Manager / Project Director'}
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── Appraiser Control Banner (When Hasintha is managing objectives) ─ */}
-      {permissions.is_appraiser && !isFinalized && (
+      {/* ── Pending GM Finalization Stage Banner ───────────────────────────── */}
+      {sheet?.status === 'manager_reviewed' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', background: '#f5f3ff', border: '1px solid #c4b5fd', padding: '0.7rem 1rem', borderRadius: '10px', marginBottom: '1rem', fontSize: '0.82rem', color: '#5b21b6' }}>
+          <UserCheck size={17} style={{ flexShrink: 0 }} />
+          <div>
+            {permissions.is_final_appraiser ? (
+              <span>
+                <strong>Ready for your finalization:</strong> Reviewed &amp; marked by <strong>{data?.evaluator?.full_name || employee?.manager?.full_name || 'Reporting Manager'}</strong>
+                {sheet.manager_evaluated_at ? ` on ${new Date(sheet.manager_evaluated_at).toLocaleDateString('en-GB')}` : ''}. You may adjust marks or comments below, then click <strong>Finalize Appraisal</strong>.
+              </span>
+            ) : permissions.is_reporting_manager ? (
+              <span>
+                <strong>Submitted to {appraiser?.full_name || 'GM'}:</strong> Your review and marks have been submitted for final approval. Marks are now locked while awaiting GM finalization.
+              </span>
+            ) : (
+              <span>
+                Reviewed by Reporting Manager{sheet.manager_evaluated_at ? ` on ${new Date(sheet.manager_evaluated_at).toLocaleDateString('en-GB')}` : ''}. Awaiting final review and finalization by <strong>{appraiser?.full_name || 'GM'}</strong>.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Appraiser Control Banner (When Reporting Manager or Final Appraiser can manage objectives) ─ */}
+      {permissions.can_edit_objectives && !isFinalized && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.65rem 1rem', borderRadius: '10px', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', color: '#1e40af' }}>
             <Edit3 size={16} />
@@ -803,42 +964,71 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
 
       {/* ── MAIN APPRAISAL TABLE (Paper-Style) ─────────────────────────────── */}
       <div className="portal-table-scroll" style={{ border: '1.5px solid #0f172a', borderRadius: '8px', marginBottom: '1.25rem', overflowX: 'auto' }}>
-        <table style={{ width: '100%', minWidth: '980px', borderCollapse: 'collapse', fontSize: '0.82rem', color: '#0f172a' }}>
+        <table style={{ width: '100%', minWidth: '1080px', borderCollapse: 'collapse', fontSize: '0.82rem', color: '#0f172a' }}>
           <thead>
             <tr style={{ background: '#f1f5f9', borderBottom: '2px solid #0f172a' }}>
-              <th style={{ padding: '0.65rem 0.85rem', textAlign: 'left', fontWeight: 800, width: '24%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.85rem', textAlign: 'left', fontWeight: 800, width: '20%', borderRight: '1px solid #cbd5e1' }}>
                 Objective
               </th>
-              <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', fontWeight: 800, width: '26%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', fontWeight: 800, width: '22%', borderRight: '1px solid #cbd5e1' }}>
                 Subtask
               </th>
-              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '7%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '6%', borderRight: '1px solid #cbd5e1' }}>
                 Target
               </th>
-              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '9%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
                 Deadline
               </th>
-              <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', fontWeight: 800, width: '18%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', fontWeight: 800, width: '16%', borderRight: '1px solid #cbd5e1' }}>
                 Achievement
                 <span style={{ display: 'block', fontSize: '0.66rem', fontWeight: 500, color: '#64748b' }}>
                   (Employee fill end of month)
                 </span>
               </th>
-              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '7%', borderRight: '1px solid #cbd5e1' }}>
                 Status
               </th>
-              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '8%', borderRight: '1px solid #cbd5e1' }}>
+              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '6%', borderRight: '1px solid #cbd5e1' }}>
                 Weight
               </th>
-              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontWeight: 800, width: '8%' }}>
+              <th style={{ padding: '0.65rem 0.45rem', textAlign: 'center', fontWeight: 800, width: '7.5%', borderRight: '1px solid #cbd5e1' }}>
                 Actual Marks
+                <span style={{ display: 'block', fontSize: '0.62rem', fontWeight: 600, color: '#6d28d9' }}>
+                  (Line Mgr)
+                </span>
+              </th>
+              <th style={{ padding: '0.65rem 0.45rem', textAlign: 'center', fontWeight: 800, width: '7.5%', background: '#eff6ff' }}>
+                Final Marks
+                <span style={{ display: 'block', fontSize: '0.62rem', fontWeight: 700, color: '#0284c7' }}>
+                  (GM)
+                </span>
+                {canEditFinalMarks && hasAnyActualMarks && (
+                  <button
+                    type="button"
+                    onClick={handleCopyLineManagerMarksToFinal}
+                    title="Copy Line Manager's Actual Marks to Final Marks"
+                    style={{
+                      marginTop: '0.2rem',
+                      fontSize: '0.6rem',
+                      fontWeight: 700,
+                      padding: '0.12rem 0.35rem',
+                      borderRadius: '4px',
+                      border: '1px solid #93c5fd',
+                      background: '#fff',
+                      color: '#0369a1',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Copy LM →
+                  </button>
+                )}
               </th>
             </tr>
           </thead>
           <tbody>
             {objectives.length === 0 && (
               <tr>
-                <td colSpan={8} style={{ padding: '2.5rem 1rem', textAlign: 'center', color: '#64748b', fontStyle: 'italic', background: '#f8fafc' }}>
+                <td colSpan={9} style={{ padding: '2.5rem 1rem', textAlign: 'center', color: '#64748b', fontStyle: 'italic', background: '#f8fafc' }}>
                   No objectives assigned yet for this month.
                 </td>
               </tr>
@@ -860,6 +1050,8 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
               const maxMark = parseFloat(obj.weight) || 0;
               const markVal = obj.actual_marks !== '' && obj.actual_marks !== null ? parseFloat(obj.actual_marks) : null;
               const markValid = markVal === null || (markVal >= 0 && markVal <= maxMark);
+              const finalMarkVal = obj.final_marks !== '' && obj.final_marks !== null ? parseFloat(obj.final_marks) : null;
+              const finalMarkValid = finalMarkVal === null || (finalMarkVal >= 0 && finalMarkVal <= maxMark);
               const isEven = objIdx % 2 === 0;
 
               return subtasks.map((st, stIdx) => {
@@ -1104,20 +1296,21 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                       </td>
                     )}
 
-                    {/* 8. Actual Marks (Goal Level - rowSpan) */}
+                    {/* 8. Actual Marks — Line Manager (Goal Level - rowSpan) */}
                     {isFirstRow && (
                       <td
                         rowSpan={rowCount}
                         style={{
                           padding: '0.65rem 0.4rem',
                           textAlign: 'center',
+                          borderRight: '1px solid #cbd5e1',
                           borderBottom: '1.5px solid #0f172a',
                           verticalAlign: 'middle',
-                          width: '8%',
+                          width: '7.5%',
                           background: isEven ? '#ffffff' : '#f8fafc',
                         }}
                       >
-                        {canEditMarks ? (
+                        {canEditActualMarks ? (
                           <div>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', justifyContent: 'center' }}>
                               <input
@@ -1128,18 +1321,19 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                                 value={obj.actual_marks}
                                 onChange={(e) => updateObjectiveField(objIdx, 'actual_marks', e.target.value)}
                                 placeholder="0"
+                                title="Line Manager's Actual Marks"
                                 style={{
-                                  width: '48px',
-                                  padding: '0.35rem 0.2rem',
+                                  width: '46px',
+                                  padding: '0.32rem 0.2rem',
                                   textAlign: 'center',
                                   border: markValid ? '1.5px solid #8b5cf6' : '2px solid #ef4444',
                                   borderRadius: '6px',
-                                  fontSize: '0.85rem',
+                                  fontSize: '0.84rem',
                                   fontWeight: 800,
                                   background: '#faf5ff',
                                 }}
                               />
-                              <span style={{ fontSize: '0.72rem', color: '#64748b' }}>/{maxMark}</span>
+                              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>/{maxMark}</span>
                             </div>
                             {!markValid && (
                               <div style={{ fontSize: '0.62rem', color: '#ef4444', marginTop: '0.2rem' }}>
@@ -1148,8 +1342,61 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                             )}
                           </div>
                         ) : (
-                          <span style={{ fontWeight: 900, fontSize: '1rem', color: markVal !== null ? '#0f172a' : '#94a3b8' }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.95rem', color: markVal !== null ? '#4c1d95' : '#94a3b8' }}>
                             {markVal !== null ? markVal : '—'}
+                          </span>
+                        )}
+                      </td>
+                    )}
+
+                    {/* 9. Final Marks — GM / Final Appraiser (Goal Level - rowSpan) */}
+                    {isFirstRow && (
+                      <td
+                        rowSpan={rowCount}
+                        style={{
+                          padding: '0.65rem 0.4rem',
+                          textAlign: 'center',
+                          borderBottom: '1.5px solid #0f172a',
+                          verticalAlign: 'middle',
+                          width: '7.5%',
+                          background: isEven ? '#f8fbff' : '#f0f7ff',
+                        }}
+                      >
+                        {canEditFinalMarks ? (
+                          <div>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', justifyContent: 'center' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max={maxMark}
+                                step="0.5"
+                                value={obj.final_marks}
+                                onChange={(e) => updateObjectiveField(objIdx, 'final_marks', e.target.value)}
+                                placeholder="0"
+                                title="GM's Final Marks (used for Monthly Performance Grade)"
+                                style={{
+                                  width: '46px',
+                                  padding: '0.32rem 0.2rem',
+                                  textAlign: 'center',
+                                  border: finalMarkValid ? '1.5px solid #0284c7' : '2px solid #ef4444',
+                                  borderRadius: '6px',
+                                  fontSize: '0.84rem',
+                                  fontWeight: 800,
+                                  background: '#ffffff',
+                                  color: '#0369a1',
+                                }}
+                              />
+                              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>/{maxMark}</span>
+                            </div>
+                            {!finalMarkValid && (
+                              <div style={{ fontSize: '0.62rem', color: '#ef4444', marginTop: '0.2rem' }}>
+                                Max {maxMark}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontWeight: 900, fontSize: '1rem', color: finalMarkVal !== null ? '#0284c7' : '#94a3b8' }}>
+                            {finalMarkVal !== null ? finalMarkVal : '—'}
                           </span>
                         )}
                       </td>
@@ -1162,7 +1409,7 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
             {/* Add Goal row button for Appraiser in editing mode */}
             {canEditObj && (
               <tr>
-                <td colSpan={8} style={{ padding: '0.6rem', textAlign: 'center', background: '#f8fafc' }}>
+                <td colSpan={9} style={{ padding: '0.6rem', textAlign: 'center', background: '#f8fafc' }}>
                   <button
                     type="button"
                     onClick={addObjectiveRow}
@@ -1186,30 +1433,37 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
               </tr>
             )}
 
-            {/* ── Appraiser's Comments & Deductions Block ────────────────── */}
-            {/* Row 1: Appraiser Comments (spanning cols 1-4, rows 1-2) + Attendance Notes + Attendance Label + Attendance Marks */}
+            {/* ── Comments & Deductions Block (2 aligned rows across 9 columns) ── */}
+            {/* Row 1: Line Manager's Comments (cols 1-4) + Attendance Notes + Attendance Label + Max -10 + Actual col + Final col */}
             <tr style={{ borderTop: '2px solid #0f172a', borderBottom: '1px solid #cbd5e1' }}>
-              <td rowSpan={2} colSpan={4} style={{ padding: '0.75rem 0.85rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top', width: '66%' }}>
-                <div style={{ fontWeight: 800, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
-                  Appraiser's Comments
+              <td colSpan={4} style={{ padding: '0.7rem 0.85rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top', background: '#faf5ff' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.3rem', gap: '0.5rem' }}>
+                  <span style={{ fontWeight: 800, fontSize: '0.8rem', color: '#4c1d95' }}>
+                    Line Manager's Comments
+                  </span>
+                  {employee?.manager?.full_name && (
+                    <span style={{ fontSize: '0.68rem', color: '#6d28d9', fontWeight: 600 }}>
+                      {employee.manager.full_name}
+                    </span>
+                  )}
                 </div>
-                {permissions.is_appraiser && !isFinalized ? (
+                {canEditActualMarks ? (
                   <textarea
-                    rows={4}
-                    value={appraiserComments}
-                    onChange={(e) => setAppraiserComments(e.target.value)}
-                    placeholder="Enter appraisal evaluation feedback & notes..."
-                    style={{ width: '100%', padding: '0.45rem', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.82rem' }}
+                    rows={2}
+                    value={managerComments}
+                    onChange={(e) => setManagerComments(e.target.value)}
+                    placeholder="Enter Line Manager evaluation feedback & remarks..."
+                    style={{ width: '100%', padding: '0.45rem', border: '1.5px solid #c4b5fd', borderRadius: '6px', fontSize: '0.8rem', background: '#fff' }}
                   />
                 ) : (
-                  <div style={{ fontSize: '0.82rem', color: appraiserComments ? '#0f172a' : '#94a3b8', fontStyle: appraiserComments ? 'normal' : 'italic' }}>
-                    {appraiserComments || 'No appraiser remarks recorded.'}
+                  <div style={{ fontSize: '0.8rem', color: managerComments ? '#0f172a' : '#94a3b8', fontStyle: managerComments ? 'normal' : 'italic', whiteSpace: 'pre-wrap' }}>
+                    {managerComments || 'No line manager remarks recorded.'}
                   </div>
                 )}
               </td>
 
               {/* Attendance Notes (under Achievement column) */}
-              <td style={{ padding: '0.65rem 0.75rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', width: '18%', borderBottom: '1px solid #e2e8f0' }}>
+              <td style={{ padding: '0.65rem 0.75rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle' }}>
                 {canEditDed ? (
                   <input
                     type="text"
@@ -1220,24 +1474,29 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                     style={{ width: '100%', padding: '0.35rem 0.5rem', border: '1px solid #0891b2', borderRadius: '6px', fontSize: '0.8rem', background: '#f0fdfa' }}
                   />
                 ) : (
-                  <div style={{ fontSize: '0.82rem', color: attendanceNotes ? '#0f172a' : '#94a3b8', fontStyle: attendanceNotes ? 'normal' : 'italic', wordBreak: 'break-word', lineHeight: 1.35 }}>
+                  <div style={{ fontSize: '0.8rem', color: attendanceNotes ? '#0f172a' : '#94a3b8', fontStyle: attendanceNotes ? 'normal' : 'italic', wordBreak: 'break-word', lineHeight: 1.35 }}>
                     {attendanceNotes || '—'}
                   </div>
                 )}
               </td>
 
               {/* Attendance label (under Status column) */}
-              <td style={{ padding: '0.65rem 0.5rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, verticalAlign: 'middle', textAlign: 'right', width: '8%', borderBottom: '1px solid #e2e8f0', color: '#0f172a' }}>
+              <td style={{ padding: '0.65rem 0.5rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, verticalAlign: 'middle', textAlign: 'right', color: '#0f172a' }}>
                 Attendance
               </td>
 
               {/* Max deduction info (under Weight column) */}
-              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', width: '8%', borderBottom: '1px solid #e2e8f0', fontSize: '0.72rem', color: '#64748b' }}>
+              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', fontSize: '0.72rem', color: '#64748b' }}>
                 Max -10
               </td>
 
-              {/* Attendance deduction marks (under Actual Marks column) */}
-              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', verticalAlign: 'middle', width: '8%', borderBottom: '1px solid #e2e8f0' }}>
+              {/* Under Actual Marks column */}
+              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', color: '#cbd5e1', background: '#fafafa' }}>
+                —
+              </td>
+
+              {/* Attendance deduction marks (under Final Marks column) */}
+              <td style={{ padding: '0.65rem 0.45rem', textAlign: 'center', verticalAlign: 'middle', background: '#f8fbff' }}>
                 {canEditDed ? (
                   <input
                     type="number"
@@ -1257,10 +1516,36 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
               </td>
             </tr>
 
-            {/* Row 2: Misconduct Notes + Misconduct Label + Misconduct Marks */}
+            {/* Row 2: Appraiser's Comments / GM (cols 1-4) + Misconduct Notes + Misconduct Label + Max -30 + Actual col + Final col */}
             <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
+              <td colSpan={4} style={{ padding: '0.7rem 0.85rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'top', background: '#f8fbff' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.3rem', gap: '0.5rem' }}>
+                  <span style={{ fontWeight: 800, fontSize: '0.8rem', color: '#0369a1' }}>
+                    Appraiser's Comments (GM)
+                  </span>
+                  {appraiser?.full_name && (
+                    <span style={{ fontSize: '0.68rem', color: '#0284c7', fontWeight: 600 }}>
+                      {appraiser.full_name}
+                    </span>
+                  )}
+                </div>
+                {canEditFinalMarks ? (
+                  <textarea
+                    rows={2}
+                    value={directorComments}
+                    onChange={(e) => setDirectorComments(e.target.value)}
+                    placeholder="Enter GM / Final Appraiser feedback & approval remarks..."
+                    style={{ width: '100%', padding: '0.45rem', border: '1.5px solid #7dd3fc', borderRadius: '6px', fontSize: '0.8rem', background: '#fff' }}
+                  />
+                ) : (
+                  <div style={{ fontSize: '0.8rem', color: directorComments ? '#0f172a' : '#94a3b8', fontStyle: directorComments ? 'normal' : 'italic', whiteSpace: 'pre-wrap' }}>
+                    {directorComments || 'No appraiser remarks recorded.'}
+                  </div>
+                )}
+              </td>
+
               {/* Misconduct Notes (under Achievement column) */}
-              <td style={{ padding: '0.65rem 0.75rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', width: '18%' }}>
+              <td style={{ padding: '0.65rem 0.75rem', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle' }}>
                 {canEditDed ? (
                   <input
                     type="text"
@@ -1271,24 +1556,29 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                     style={{ width: '100%', padding: '0.35rem 0.5rem', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '0.8rem', background: '#fef2f2' }}
                   />
                 ) : (
-                  <div style={{ fontSize: '0.82rem', color: misconductNotes ? '#0f172a' : '#94a3b8', fontStyle: misconductNotes ? 'normal' : 'italic', wordBreak: 'break-word', lineHeight: 1.35 }}>
+                  <div style={{ fontSize: '0.8rem', color: misconductNotes ? '#0f172a' : '#94a3b8', fontStyle: misconductNotes ? 'normal' : 'italic', wordBreak: 'break-word', lineHeight: 1.35 }}>
                     {misconductNotes || '—'}
                   </div>
                 )}
               </td>
 
               {/* Misconduct label (under Status column) */}
-              <td style={{ padding: '0.65rem 0.5rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, verticalAlign: 'middle', textAlign: 'right', width: '8%', color: '#0f172a' }}>
+              <td style={{ padding: '0.65rem 0.5rem', borderRight: '1px solid #cbd5e1', fontWeight: 800, verticalAlign: 'middle', textAlign: 'right', color: '#0f172a' }}>
                 Misconduct
               </td>
 
               {/* Max deduction info (under Weight column) */}
-              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', width: '8%', fontSize: '0.72rem', color: '#64748b' }}>
+              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', fontSize: '0.72rem', color: '#64748b' }}>
                 Max -30
               </td>
 
-              {/* Misconduct deduction marks (under Actual Marks column) */}
-              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', verticalAlign: 'middle', width: '8%' }}>
+              {/* Under Actual Marks column */}
+              <td style={{ padding: '0.65rem 0.4rem', borderRight: '1px solid #cbd5e1', textAlign: 'center', verticalAlign: 'middle', color: '#cbd5e1', background: '#fafafa' }}>
+                —
+              </td>
+
+              {/* Misconduct deduction marks (under Final Marks column) */}
+              <td style={{ padding: '0.65rem 0.45rem', textAlign: 'center', verticalAlign: 'middle', background: '#f8fbff' }}>
                 {canEditDed ? (
                   <input
                     type="number"
@@ -1317,28 +1607,31 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                 </strong>
               </td>
               <td colSpan={2} style={{ padding: '0.65rem 0.5rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.8rem', color: '#475569' }}>
-                Appraiser: <strong style={{ color: '#0f172a' }}>{data?.evaluator?.full_name || appraiser?.full_name || (employee?.manager?.full_name ? `${employee.manager.full_name} / Approval Managers` : 'Reporting Manager & Approval Managers')}</strong>
+                Appraiser: <strong style={{ color: '#0f172a' }}>{appraiser?.full_name || 'General Manager'}</strong>
               </td>
               <td colSpan={2} style={{ padding: '0.65rem 0.65rem', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 900 }}>
                 Total
               </td>
-              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontSize: '0.95rem' }}>
+              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontSize: '0.92rem' }}>
                 100%
               </td>
-              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontSize: '1.15rem', fontWeight: 900, color: '#0284c7' }}>
+              <td style={{ padding: '0.65rem 0.45rem', textAlign: 'center', borderRight: '1px solid #cbd5e1', fontSize: '0.95rem', fontWeight: 800, color: '#6d28d9' }} title="Line Manager Actual Marks Subtotal">
+                {hasAnyActualMarks ? totalActualMarks : '—'}
+              </td>
+              <td style={{ padding: '0.65rem 0.45rem', textAlign: 'center', fontSize: '1.15rem', fontWeight: 900, color: '#0284c7', background: '#eff6ff' }} title="Final Score = GM Final Marks − HR Deductions">
                 {liveFinalScore}
               </td>
             </tr>
 
             {/* Performance Grade Row */}
             <tr style={{ background: GRADE_CONFIG[liveGrade]?.bg || '#f1f5f9', fontWeight: 800 }}>
-              <td colSpan={5} style={{ padding: '0.65rem 0.85rem', borderRight: '1px solid #cbd5e1', fontSize: '0.8rem', color: '#475569' }}>
-                Variable Performance Pay: <strong>{GRADE_CONFIG[liveGrade]?.pay}</strong> ({GRADE_CONFIG[liveGrade]?.label})
+              <td colSpan={6} style={{ padding: '0.65rem 0.85rem', borderRight: '1px solid #cbd5e1', fontSize: '0.8rem', color: '#475569' }}>
+                Variable Performance Pay: <strong>{GRADE_CONFIG[liveGrade]?.pay}</strong> ({GRADE_CONFIG[liveGrade]?.label}) · <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Calculated from GM Final Marks</span>
               </td>
               <td colSpan={2} style={{ padding: '0.65rem 0.65rem', textAlign: 'right', borderRight: '1px solid #cbd5e1', fontWeight: 900, fontSize: '0.82rem' }}>
                 Monthly Performance Grade
               </td>
-              <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center', fontSize: '1.25rem', fontWeight: 900, color: GRADE_CONFIG[liveGrade]?.color || '#0f172a' }}>
+              <td style={{ padding: '0.65rem 0.45rem', textAlign: 'center', fontSize: '1.25rem', fontWeight: 900, color: GRADE_CONFIG[liveGrade]?.color || '#0f172a' }}>
                 {liveGrade}
               </td>
             </tr>
@@ -1431,12 +1724,18 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
           {isFinalized && sheet?.finalized_at && (
             <span>
-              Official grade published by <strong>{sheet.finalized_by?.name || 'Appraiser'}</strong> on {new Date(sheet.finalized_at).toLocaleDateString('en-GB')}.
+              Official grade published by <strong>{sheet.finalized_by?.name || appraiser?.full_name || 'Appraiser'}</strong> on {new Date(sheet.finalized_at).toLocaleDateString('en-GB')}.
+            </span>
+          )}
+          {sheet?.status === 'manager_reviewed' && (
+            <span style={{ color: '#6d28d9', fontWeight: 600 }}>
+              Reviewed by {data?.evaluator?.full_name || employee?.manager?.full_name || 'Reporting Manager'}
+              {sheet.manager_evaluated_at ? ` on ${new Date(sheet.manager_evaluated_at).toLocaleDateString('en-GB')}` : ''}. Pending finalization by {appraiser?.full_name || 'GM'}.
             </span>
           )}
           {sheet?.status === 'submitted' && (
             <span style={{ color: '#b45309', fontWeight: 600 }}>
-              Submitted by employee on {new Date(sheet.submitted_at || Date.now()).toLocaleDateString('en-GB')}. Pending marks and finalization.
+              Submitted by employee on {new Date(sheet.submitted_at || Date.now()).toLocaleDateString('en-GB')}. Pending {employee?.manager && appraiser && employee.manager.id !== appraiser.id ? 'Reporting Manager marks & GM finalization' : 'marks & finalization'}.
             </span>
           )}
         </div>
@@ -1463,52 +1762,69 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                 style={{ background: '#10b981', borderColor: '#10b981', fontWeight: 700, padding: '0.45rem 1.1rem', borderRadius: '8px' }}
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} style={{ marginRight: '0.3rem' }} />}
-                Submit to Appraiser
+                {employee?.manager && appraiser && employee.manager.id !== appraiser.id ? 'Submit to Reporting Manager' : 'Submit to Appraiser'}
               </button>
             </>
           )}
 
-          {/* Hasintha: Save Marks / Return / Finalize */}
-          {permissions.is_appraiser && !isFinalized && hasAssignedObjectives && (
-            <>
-              <button
-                type="button"
-                onClick={handleSaveMarks}
-                disabled={saving}
-                className="btn btn-sm"
-                style={{ background: '#faf5ff', border: '1.5px solid #8b5cf6', color: '#6d28d9', fontWeight: 700, padding: '0.45rem 0.9rem', borderRadius: '8px' }}
-              >
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} style={{ marginRight: '0.3rem' }} />}
-                Save Marks
-              </button>
-
-              {permissions.can_return && (
-                <button
-                  type="button"
-                  onClick={() => setReturnModalOpen(true)}
-                  disabled={saving}
-                  className="btn btn-sm"
-                  style={{ background: '#fff', border: '1px solid #f59e0b', color: '#b45309', fontWeight: 600, padding: '0.45rem 0.85rem', borderRadius: '8px' }}
-                >
-                  <RotateCcw size={14} style={{ marginRight: '0.3rem' }} /> Return to Employee
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleInitiateFinalize}
-                disabled={saving}
-                className="btn btn-sm btn-primary"
-                style={{ background: '#0284c7', borderColor: '#0284c7', fontWeight: 800, padding: '0.45rem 1.25rem', borderRadius: '8px' }}
-              >
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} style={{ marginRight: '0.3rem' }} />}
-                Finalize Appraisal
-              </button>
-            </>
+          {/* Reporting Manager / Final Appraiser: Save Marks */}
+          {canEditMarks && hasAssignedObjectives && (
+            <button
+              type="button"
+              onClick={handleSaveMarks}
+              disabled={saving}
+              className="btn btn-sm"
+              style={{ background: '#faf5ff', border: '1.5px solid #8b5cf6', color: '#6d28d9', fontWeight: 700, padding: '0.45rem 0.9rem', borderRadius: '8px' }}
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} style={{ marginRight: '0.3rem' }} />}
+              Save Marks
+            </button>
           )}
 
-          {/* Hasintha: Reopen Finalized Sheet */}
-          {permissions.is_appraiser && isFinalized && (
+          {/* Return button (Reporting Manager -> Employee, or GM -> Reporting Manager / Employee) */}
+          {permissions.can_return && (
+            <button
+              type="button"
+              onClick={handleOpenReturnModal}
+              disabled={saving}
+              className="btn btn-sm"
+              style={{ background: '#fff', border: '1px solid #f59e0b', color: '#b45309', fontWeight: 600, padding: '0.45rem 0.85rem', borderRadius: '8px' }}
+            >
+              <RotateCcw size={14} style={{ marginRight: '0.3rem' }} />
+              {permissions.is_final_appraiser && sheet?.status === 'manager_reviewed' ? 'Return for Revision' : 'Return to Employee'}
+            </button>
+          )}
+
+          {/* Reporting Manager (Line Manager): Submit to GM — CANNOT finalize */}
+          {permissions.can_submit_to_gm && hasAssignedObjectives && (
+            <button
+              type="button"
+              onClick={handleInitiateSubmitToGm}
+              disabled={saving}
+              className="btn btn-sm btn-primary"
+              style={{ background: '#7c3aed', borderColor: '#7c3aed', fontWeight: 800, padding: '0.45rem 1.25rem', borderRadius: '8px' }}
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} style={{ marginRight: '0.3rem' }} />}
+              Submit to GM
+            </button>
+          )}
+
+          {/* Final Appraiser (GM / CEO for GM / Super Admin ONLY): Finalize Appraisal */}
+          {permissions.is_final_appraiser && !isFinalized && hasAssignedObjectives && (
+            <button
+              type="button"
+              onClick={handleInitiateFinalize}
+              disabled={saving}
+              className="btn btn-sm btn-primary"
+              style={{ background: '#0284c7', borderColor: '#0284c7', fontWeight: 800, padding: '0.45rem 1.25rem', borderRadius: '8px' }}
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} style={{ marginRight: '0.3rem' }} />}
+              Finalize Appraisal
+            </button>
+          )}
+
+          {/* Final Appraiser ONLY: Reopen Finalized Sheet */}
+          {permissions.can_reopen && isFinalized && (
             <button
               type="button"
               onClick={handleInitiateReopen}
@@ -1573,21 +1889,63 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
         </div>
       )}
 
-      {/* ── MODAL: Return to Employee Note ─────────────────────────────────── */}
+      {/* ── MODAL: Return to Reporting Manager / Employee Note ─────────────── */}
       {returnModalOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-          <div style={{ background: '#fff', width: '100%', maxWidth: '460px', borderRadius: '16px', padding: '1.5rem', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+          <div style={{ background: '#fff', width: '100%', maxWidth: '480px', borderRadius: '16px', padding: '1.5rem', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
             <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.05rem', fontWeight: 700 }}>
-              Return Appraisal to Employee
+              {returnTarget === 'manager' ? 'Return Appraisal to Reporting Manager' : 'Return Appraisal to Employee'}
             </h3>
+
+            {permissions.is_final_appraiser && sheet?.status === 'manager_reviewed' && employee?.manager && appraiser && employee.manager.id !== appraiser.id && (
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setReturnTarget('manager')}
+                  style={{
+                    flex: 1,
+                    padding: '0.5rem 0.65rem',
+                    borderRadius: '8px',
+                    border: returnTarget === 'manager' ? '2px solid #7c3aed' : '1px solid #cbd5e1',
+                    background: returnTarget === 'manager' ? '#f5f3ff' : '#fff',
+                    color: returnTarget === 'manager' ? '#5b21b6' : '#475569',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Reporting Manager ({employee.manager.full_name.split(' ')[0]})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReturnTarget('employee')}
+                  style={{
+                    flex: 1,
+                    padding: '0.5rem 0.65rem',
+                    borderRadius: '8px',
+                    border: returnTarget === 'employee' ? '2px solid #f59e0b' : '1px solid #cbd5e1',
+                    background: returnTarget === 'employee' ? '#fffbeb' : '#fff',
+                    color: returnTarget === 'employee' ? '#b45309' : '#475569',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Employee ({employee.full_name.split(' ')[0]})
+                </button>
+              </div>
+            )}
+
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-              The sheet will be reopened for {employee.full_name} to revise their achievements.
+              {returnTarget === 'manager'
+                ? `The sheet will be returned to ${employee?.manager?.full_name || 'the Reporting Manager'} to revise marks and comments before re-submitting to GM.`
+                : `The sheet will be reopened for ${employee.full_name} to revise their achievements.`}
             </p>
             <textarea
               rows={3}
               value={returnNote}
               onChange={(e) => setReturnNote(e.target.value)}
-              placeholder="Add feedback on what needs revision (e.g. provide evidence for Objective 2)..."
+              placeholder="Add feedback on what needs revision..."
               style={{ width: '100%', padding: '0.6rem', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1rem' }}
             />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
@@ -1607,6 +1965,139 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                 style={{ background: '#f59e0b', borderColor: '#f59e0b' }}
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : 'Confirm Return'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: Confirm Submit to GM (Reporting Manager -> Final Appraiser) ── */}
+      {submitToGmModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 1250,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setSubmitToGmModalOpen(false);
+          }}
+        >
+          <div
+            style={{
+              background: '#fff',
+              width: '100%',
+              maxWidth: '500px',
+              borderRadius: '20px',
+              padding: '1.75rem',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              border: '1px solid #e2e8f0',
+              position: 'relative',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => !saving && setSubmitToGmModalOpen(false)}
+              disabled={saving}
+              style={{
+                position: 'absolute',
+                top: '1.25rem',
+                right: '1.25rem',
+                background: 'transparent',
+                border: 'none',
+                cursor: saving ? 'not-allowed' : 'pointer',
+                color: '#94a3b8',
+                padding: '0.25rem',
+              }}
+              title="Close"
+            >
+              <X size={18} />
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', marginBottom: '1.15rem' }}>
+              <div
+                style={{
+                  width: '46px',
+                  height: '46px',
+                  borderRadius: '14px',
+                  background: 'linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(109, 40, 217, 0.24))',
+                  color: '#6d28d9',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Send size={20} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 800, color: '#0f172a' }}>
+                  Submit Appraisal to GM
+                </h3>
+                <p style={{ margin: '0.15rem 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+                  {employee?.full_name} · <strong>{formattedMonth}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#f5f3ff',
+                border: '1.5px solid #ddd6fe',
+                borderRadius: '12px',
+                padding: '0.9rem 1rem',
+                marginBottom: '1rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#6d28d9' }}>
+                  Line Manager Actual Marks
+                </div>
+                <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#4c1d95', lineHeight: 1.1 }}>
+                  {totalActualMarks} <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#7c3aed' }}>/ 100</span>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: '0.68rem', color: '#6d28d9', fontWeight: 700 }}>Final Appraiser</div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0f172a' }}>
+                  {appraiser?.full_name || 'General Manager'}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Will enter Final Marks &amp; Grade</div>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '0.8rem', color: '#475569', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+              Your marks and comments will be saved and sent to <strong>{appraiser?.full_name || 'the GM'}</strong> for final review and official finalization. Once submitted, you will not be able to edit the marks unless the GM returns the sheet.
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                onClick={() => setSubmitToGmModalOpen(false)}
+                disabled={saving}
+                className="btn btn-ghost"
+                style={{ border: '1px solid #cbd5e1', borderRadius: '10px', padding: '0.5rem 1.1rem', fontSize: '0.82rem', fontWeight: 600, color: '#475569' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteSubmitToGm}
+                disabled={saving}
+                className="btn btn-primary"
+                style={{ background: '#7c3aed', borderColor: '#7c3aed', color: '#fff', fontWeight: 700, padding: '0.5rem 1.3rem', borderRadius: '10px', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+              >
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                <span>Confirm &amp; Submit to GM</span>
               </button>
             </div>
           </div>
@@ -1866,8 +2357,8 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
                 }}
               >
                 <div>
-                  <div style={{ color: '#047857', fontSize: '0.66rem', fontWeight: 600 }}>Objectives Marks</div>
-                  <div style={{ fontWeight: 800, color: '#065f46', fontSize: '0.88rem' }}>{totalActualMarks}</div>
+                  <div style={{ color: '#047857', fontSize: '0.66rem', fontWeight: 600 }}>GM Final Marks</div>
+                  <div style={{ fontWeight: 800, color: '#065f46', fontSize: '0.88rem' }}>{totalFinalMarks}</div>
                 </div>
                 <div>
                   <div style={{ color: '#047857', fontSize: '0.66rem', fontWeight: 600 }}>Attendance Ded.</div>
@@ -2056,7 +2547,13 @@ export const AppraisalSheet = ({ employeeId, month, onBack, onSheetUpdated }) =>
       {scorecardOpen && sheet && canPrint && (
         <PrintableScorecardModal
           appraisalId={sheet.id}
-          appraisalData={{ ...sheet, employee: data?.employee || sheet?.employee, evaluator: data?.appraiser || sheet?.evaluator }}
+          appraisalData={{
+            ...sheet,
+            employee: data?.employee || sheet?.employee,
+            evaluator: data?.evaluator || sheet?.evaluator,
+            final_appraiser: data?.final_appraiser || data?.appraiser,
+          }}
+          canPrint={canPrint}
           isOpen={scorecardOpen}
           onClose={() => setScorecardOpen(false)}
         />
