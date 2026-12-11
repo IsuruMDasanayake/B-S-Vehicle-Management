@@ -7,6 +7,7 @@ use App\Models\OmAsset;
 use App\Models\OmPlant;
 use App\Models\OmWorkOrder;
 use App\Models\OmWorkOrderActivity;
+use App\Models\OmWorkOrderChecklist;
 use App\Models\OmWorkOrderPhoto;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -141,6 +142,7 @@ class OmWorkOrderController extends Controller
             'reportedByUser:id,name,email',
             'activities',
             'photos',
+            'checklist.linkedCorrectiveWorkOrder:id,wo_number,status',
         ]);
 
         // Live impact preview for open WOs
@@ -384,6 +386,112 @@ class OmWorkOrderController extends Controller
         }
         $photo->delete();
         return response()->json(['message' => 'Photo deleted']);
+    }
+
+    public function updateChecklistItem(Request $request, OmWorkOrderChecklist $item)
+    {
+        $data = $request->validate([
+            'result'         => 'required|in:pending,pass,fail,na',
+            'measured_value' => 'nullable|numeric',
+            'remarks'        => 'nullable|string|max:1000',
+            'photo'          => 'nullable|image|max:10240',
+        ]);
+
+        $outOfRange = false;
+        if ($item->input_type === 'numeric' && isset($data['measured_value']) && $data['measured_value'] !== null) {
+            $val = (float) $data['measured_value'];
+            if (($item->min_value !== null && $val < $item->min_value) || ($item->max_value !== null && $val > $item->max_value)) {
+                $outOfRange = true;
+                if ($data['result'] === 'pending' || $data['result'] === 'pass') {
+                    $data['result'] = 'fail';
+                }
+            } elseif ($data['result'] === 'pending') {
+                $data['result'] = 'pass';
+            }
+        }
+
+        $photoPath = $item->photo_path;
+        if ($request->hasFile('photo')) {
+            if ($photoPath) {
+                Storage::disk('public')->delete($photoPath);
+            }
+            $photoPath = $request->file('photo')->store("solar/om/work-orders/{$item->om_work_order_id}/checklist", 'public');
+        }
+
+        $user = $request->user();
+        $item->update([
+            'result'          => $data['result'],
+            'measured_value'  => $data['measured_value'] ?? $item->measured_value,
+            'is_out_of_range' => $outOfRange,
+            'remarks'         => $data['remarks'] ?? $item->remarks,
+            'photo_path'      => $photoPath,
+            'checked_by_name' => $user?->name ?? 'O&M Engineer',
+            'checked_at'      => now(),
+        ]);
+
+        return response()->json($item->fresh('linkedCorrectiveWorkOrder:id,wo_number,status'));
+    }
+
+    /**
+     * 1-click create a linked Corrective Work Order from a failed PM checklist item.
+     */
+    public function createCorrectiveFromChecklistItem(Request $request, OmWorkOrderChecklist $item)
+    {
+        if ($item->linked_corrective_wo_id) {
+            return response()->json(['message' => 'A corrective work order is already linked to this item.'], 422);
+        }
+
+        $parentWo = $item->workOrder()->with('plant')->firstOrFail();
+        $plant = $parentWo->plant;
+        $sla = $plant->getSlaForSeverity('P2');
+        $user = $request->user();
+        $now = now();
+
+        $wo = DB::transaction(function () use ($item, $parentWo, $plant, $sla, $user, $now) {
+            $desc = "Failed PM checklist item from {$parentWo->wo_number}: {$item->title}.";
+            if ($item->measured_value !== null) {
+                $desc .= " Measured: {$item->measured_value} {$item->unit} (Range: {$item->min_value} - {$item->max_value}).";
+            }
+            if ($item->remarks) {
+                $desc .= " Remarks: {$item->remarks}";
+            }
+
+            $wo = OmWorkOrder::create([
+                'wo_number'                   => OmWorkOrder::generateWoNumber(),
+                'om_plant_id'                 => $plant->id,
+                'om_asset_id'                 => $parentWo->om_asset_id,
+                'type'                        => 'corrective',
+                'severity'                    => 'P2',
+                'status'                      => 'open',
+                'title'                       => "PM Finding: {$item->title}",
+                'description'                 => $desc,
+                'fault_category'              => $parentWo->fault_category ?? 'other',
+                'requires_loto'               => true,
+                'assigned_technician_link_id' => $parentWo->assigned_technician_link_id,
+                'reported_by_user_id'         => $user?->id,
+                'reported_by_name'            => $user?->name ?? 'PM Inspection',
+                'reported_at'                 => $now,
+                'sla_response_hours'          => $sla['response_hours'],
+                'sla_resolution_hours'        => $sla['resolution_hours'],
+                'sla_response_due_at'         => $now->copy()->addHours($sla['response_hours']),
+                'sla_resolution_due_at'       => $now->copy()->addHours($sla['resolution_hours']),
+            ]);
+
+            OmWorkOrderActivity::create([
+                'om_work_order_id' => $wo->id,
+                'actor_name'       => $user?->name ?? 'System',
+                'actor_type'       => 'user',
+                'actor_id'         => $user?->id,
+                'action'           => 'created',
+                'to_status'        => 'open',
+                'note'             => "Auto-created from failed checklist item on {$parentWo->wo_number}.",
+            ]);
+
+            $item->update(['linked_corrective_wo_id' => $wo->id]);
+            return $wo;
+        });
+
+        return response()->json($wo, 201);
     }
 
     public function destroy(OmWorkOrder $omWorkOrder)

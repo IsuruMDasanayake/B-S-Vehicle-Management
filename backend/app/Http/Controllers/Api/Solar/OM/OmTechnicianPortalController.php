@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Api\Solar\OM;
 
 use App\Http\Controllers\Controller;
 use App\Models\OmAsset;
+use App\Models\OmGenerationLog;
 use App\Models\OmPlant;
 use App\Models\OmTechnicianLink;
 use App\Models\OmWorkOrder;
 use App\Models\OmWorkOrderActivity;
+use App\Models\OmWorkOrderChecklist;
 use App\Models\OmWorkOrderPhoto;
+use App\Services\Solar\OM\OmKpiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -41,6 +44,7 @@ class OmTechnicianPortalController extends Controller
             'asset:id,asset_code,name,asset_type',
             'photos',
             'activities',
+            'checklist',
         ])
             ->where('assigned_technician_link_id', $link->id)
             ->orderByRaw("CASE WHEN status IN ('resolved','closed') THEN 1 ELSE 0 END")
@@ -293,6 +297,85 @@ class OmTechnicianPortalController extends Controller
             return $wo;
         });
 
-        return response()->json($wo->load(['plant', 'asset', 'photos', 'activities']), 201);
+        return response()->json($wo->load(['plant', 'asset', 'photos', 'activities', 'checklist']), 201);
+    }
+
+    /**
+     * Technician executes a PM checklist item (Pass/Fail/NA + measured value) from the field.
+     */
+    public function updateChecklistItem(Request $request, string $token, OmWorkOrderChecklist $item)
+    {
+        $link = $this->resolveLink($token);
+        $wo = $item->workOrder;
+        if (!$wo || (int) $wo->assigned_technician_link_id !== $link->id) {
+            return response()->json(['message' => 'Unauthorized checklist item.'], 403);
+        }
+
+        $data = $request->validate([
+            'result'         => 'required|in:pending,pass,fail,na',
+            'measured_value' => 'nullable|numeric',
+            'remarks'        => 'nullable|string|max:1000',
+        ]);
+
+        $outOfRange = false;
+        if ($item->input_type === 'numeric' && isset($data['measured_value']) && $data['measured_value'] !== null) {
+            $val = (float) $data['measured_value'];
+            if (($item->min_value !== null && $val < $item->min_value) || ($item->max_value !== null && $val > $item->max_value)) {
+                $outOfRange = true;
+                $data['result'] = 'fail';
+            } elseif ($data['result'] === 'pending') {
+                $data['result'] = 'pass';
+            }
+        }
+
+        $item->update([
+            'result'          => $data['result'],
+            'measured_value'  => $data['measured_value'] ?? $item->measured_value,
+            'is_out_of_range' => $outOfRange,
+            'remarks'         => $data['remarks'] ?? $item->remarks,
+            'checked_by_name' => $link->name,
+            'checked_at'      => now(),
+        ]);
+
+        return response()->json($item->fresh());
+    }
+
+    /**
+     * Field daily generation entry from the technician mobile portal.
+     */
+    public function submitGeneration(Request $request, string $token, OmKpiService $kpiService)
+    {
+        $link = $this->resolveLink($token);
+        $allowedPlantIds = $link->plants->pluck('id')->toArray();
+
+        $data = $request->validate([
+            'om_plant_id'           => 'required|integer',
+            'log_date'              => 'required|date',
+            'exported_kwh'          => 'required|numeric|min:0',
+            'poa_irradiance_kwh_m2' => 'nullable|numeric|min:0|max:15',
+            'grid_outage_hours'     => 'nullable|numeric|min:0|max:24',
+            'plant_downtime_hours'  => 'nullable|numeric|min:0|max:24',
+            'notes'                 => 'nullable|string',
+        ]);
+
+        if (!in_array((int) $data['om_plant_id'], $allowedPlantIds, true)) {
+            return response()->json(['message' => 'You are not assigned to this plant.'], 403);
+        }
+
+        $plant = OmPlant::findOrFail($data['om_plant_id']);
+        $computed = $kpiService->computeGenerationKpis($plant, $data);
+
+        $log = OmGenerationLog::updateOrCreate(
+            ['om_plant_id' => $plant->id, 'log_date' => $data['log_date']],
+            array_merge($computed, [
+                'irradiance_source' => !empty($data['poa_irradiance_kwh_m2']) ? 'pyranometer' : 'manual',
+                'notes'             => $data['notes'] ?? null,
+                'logged_by_name'    => $link->name . ' (Field)',
+            ])
+        );
+
+        $kpiService->evaluateUnderperformanceAlerts($plant, $log);
+
+        return response()->json($log, 201);
     }
 }

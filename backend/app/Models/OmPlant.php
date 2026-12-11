@@ -146,6 +146,26 @@ class OmPlant extends Model
         return $this->hasMany(OmWorkOrder::class, 'om_plant_id');
     }
 
+    public function pmSchedules(): HasMany
+    {
+        return $this->hasMany(OmPmSchedule::class, 'om_plant_id');
+    }
+
+    public function generationLogs(): HasMany
+    {
+        return $this->hasMany(OmGenerationLog::class, 'om_plant_id')->orderByDesc('log_date');
+    }
+
+    public function cleaningLogs(): HasMany
+    {
+        return $this->hasMany(OmCleaningLog::class, 'om_plant_id')->orderByDesc('cleaning_date');
+    }
+
+    public function alerts(): HasMany
+    {
+        return $this->hasMany(OmAlert::class, 'om_plant_id')->orderByDesc('alert_date');
+    }
+
     public function technicianLinks(): BelongsToMany
     {
         return $this->belongsToMany(

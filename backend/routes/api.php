@@ -338,6 +338,37 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('work-orders/{omWorkOrder}/activities', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'addActivity']);
         Route::post('work-orders/{omWorkOrder}/photos', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'uploadPhotos']);
         Route::delete('work-order-photos/{photo}', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'deletePhoto']);
+        Route::post('work-order-checklist/{item}', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'updateChecklistItem']);
+        Route::post('work-order-checklist/{item}/create-corrective', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'createCorrectiveFromChecklistItem']);
+
+        // Preventive Maintenance Templates & Schedules (Phase 2)
+        Route::apiResource('pm-templates', \App\Http\Controllers\Api\Solar\OM\OmPmTemplateController::class)
+            ->parameters(['pm-templates' => 'omPmTemplate'])
+            ->except(['show']);
+        Route::get('pm-schedules/calendar', [\App\Http\Controllers\Api\Solar\OM\OmPmScheduleController::class, 'calendar']);
+        Route::post('pm-schedules/run-scheduler', [\App\Http\Controllers\Api\Solar\OM\OmPmScheduleController::class, 'runScheduler']);
+        Route::post('pm-schedules/{omPmSchedule}/generate', [\App\Http\Controllers\Api\Solar\OM\OmPmScheduleController::class, 'generateNow']);
+        Route::apiResource('pm-schedules', \App\Http\Controllers\Api\Solar\OM\OmPmScheduleController::class)
+            ->parameters(['pm-schedules' => 'omPmSchedule'])
+            ->except(['show']);
+
+        // Generation & Performance Monitoring (Phase 2)
+        Route::get('generation/import-template', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'downloadTemplate']);
+        Route::post('generation/bulk-import', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'bulkImport']);
+        Route::post('generation/satellite-preview', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'fetchSatellitePreview']);
+        Route::get('generation', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'index']);
+        Route::post('generation', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'store']);
+        Route::delete('generation/{omGenerationLog}', [\App\Http\Controllers\Api\Solar\OM\OmGenerationController::class, 'destroy']);
+
+        // Cleaning & Soiling Logs (Phase 2)
+        Route::get('cleaning', [\App\Http\Controllers\Api\Solar\OM\OmCleaningController::class, 'index']);
+        Route::post('cleaning', [\App\Http\Controllers\Api\Solar\OM\OmCleaningController::class, 'store']);
+        Route::delete('cleaning/{omCleaningLog}', [\App\Http\Controllers\Api\Solar\OM\OmCleaningController::class, 'destroy']);
+
+        // Underperformance Alerts (Phase 2)
+        Route::get('alerts', [\App\Http\Controllers\Api\Solar\OM\OmAlertController::class, 'index']);
+        Route::patch('alerts/{omAlert}/status', [\App\Http\Controllers\Api\Solar\OM\OmAlertController::class, 'updateStatus']);
+        Route::post('alerts/{omAlert}/convert-wo', [\App\Http\Controllers\Api\Solar\OM\OmAlertController::class, 'convertToWorkOrder']);
 
         // Technician & O&M Sub-Contractor Mobile Links
         Route::apiResource('technician-links', \App\Http\Controllers\Api\Solar\OM\OmTechnicianLinkController::class)
@@ -386,6 +417,8 @@ Route::prefix('solar/om-tech')->group(function () {
     Route::get('{token}', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'overview']);
     Route::post('{token}/work-orders/{workOrder}/update', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'updateWorkOrder']);
     Route::post('{token}/work-orders/{workOrder}/photos', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'uploadPhotos']);
+    Route::post('{token}/checklist/{item}', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'updateChecklistItem']);
+    Route::post('{token}/generation', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'submitGeneration']);
     Route::post('{token}/report-fault', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'reportFault']);
 });
 

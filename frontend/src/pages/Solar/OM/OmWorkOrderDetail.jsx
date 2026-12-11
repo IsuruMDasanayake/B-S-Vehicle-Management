@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Clock, ShieldCheck, AlertTriangle, Camera, Send,
-  Trash2, CheckCircle2, MapPin, UserCheck
+  Trash2, CheckCircle2, MapPin, UserCheck, ClipboardCheck, Wrench
 } from 'lucide-react';
 import api from '../../../services/api';
 import toast from 'react-hot-toast';
@@ -148,6 +148,30 @@ const OmWorkOrderDetail = () => {
       loadData();
     } catch {
       toast.error('Delete failed');
+    }
+  };
+
+  const handleUpdateChecklist = async (item, updates) => {
+    try {
+      await api.post(`/solar/om/work-order-checklist/${item.id}`, {
+        result: updates.result ?? item.result,
+        measured_value: updates.measured_value !== undefined ? updates.measured_value : item.measured_value,
+        remarks: updates.remarks !== undefined ? updates.remarks : item.remarks,
+      });
+      toast.success('Checklist item updated');
+      loadData();
+    } catch {
+      toast.error('Failed to update checklist item');
+    }
+  };
+
+  const handleCreateCorrectiveFromItem = async (item) => {
+    try {
+      const res = await api.post(`/solar/om/work-order-checklist/${item.id}/create-corrective`);
+      toast.success(`Linked Corrective WO ${res.data.wo_number} created!`);
+      loadData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to create corrective WO');
     }
   };
 
@@ -316,6 +340,100 @@ const OmWorkOrderDetail = () => {
               Save Work Order Details
             </button>
           </div>
+
+          {/* PM Checklist Execution (if PM Work Order) */}
+          {wo.checklist && wo.checklist.length > 0 && (
+            <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              <h3 style={{ fontSize: '1rem', margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <ClipboardCheck size={17} color={OM_PRIMARY} /> PM Inspection Checklist ({wo.checklist.filter(i => i.result !== 'pending').length}/{wo.checklist.length})
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {wo.checklist.map(item => (
+                  <div key={item.id} style={{
+                    padding: '0.75rem', borderRadius: 8,
+                    border: `1px solid ${item.result === 'fail' || item.is_out_of_range ? '#fecaca' : 'var(--surface-2)'}`,
+                    background: item.result === 'fail' || item.is_out_of_range ? '#fef2f2' : 'var(--surface)',
+                    display: 'flex', flexDirection: 'column', gap: '0.5rem',
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+                        {item.sort_order}. {item.title}
+                        {item.input_type === 'numeric' && (
+                          <span style={{ marginLeft: '0.4rem', fontSize: '0.72rem', color: '#0284c7' }}>
+                            (Target: {item.min_value ?? '—'} – {item.max_value ?? '—'} {item.unit || ''})
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.25rem' }}>
+                        {['pass', 'fail', 'na'].map(resVal => (
+                          <button
+                            key={resVal}
+                            type="button"
+                            onClick={() => handleUpdateChecklist(item, { result: resVal })}
+                            style={{
+                              padding: '0.2rem 0.55rem', fontSize: '0.72rem', fontWeight: 700, borderRadius: 6,
+                              border: '1px solid var(--surface-2)', cursor: 'pointer', textTransform: 'uppercase',
+                              background: item.result === resVal
+                                ? (resVal === 'pass' ? '#059669' : resVal === 'fail' ? '#dc2626' : '#64748b')
+                                : '#fff',
+                              color: item.result === resVal ? '#fff' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {resVal}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {item.input_type === 'numeric' && (
+                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="form-control"
+                          style={{ maxWidth: '160px' }}
+                          placeholder={`Value (${item.unit || ''})`}
+                          defaultValue={item.measured_value ?? ''}
+                          onBlur={e => {
+                            if (e.target.value !== '' && String(e.target.value) !== String(item.measured_value ?? '')) {
+                              handleUpdateChecklist(item, { measured_value: Number(e.target.value) });
+                            }
+                          }}
+                        />
+                        {item.is_out_of_range && (
+                          <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#dc2626' }}>Out of Range!</span>
+                        )}
+                      </div>
+                    )}
+
+                    {item.result === 'fail' && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        {item.linked_corrective_work_order ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }}
+                            onClick={() => navigate(`/solar/om/admin/work-orders/${item.linked_corrective_work_order.id}`)}
+                          >
+                            <Wrench size={12} /> Linked: {item.linked_corrective_work_order.wo_number}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }}
+                            onClick={() => handleCreateCorrectiveFromItem(item)}
+                          >
+                            <Wrench size={12} /> Create Corrective WO
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Before / During / After Photos */}
           <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
