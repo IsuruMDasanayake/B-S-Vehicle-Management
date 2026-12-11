@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  Wrench, MapPin, Camera, ShieldCheck, AlertTriangle, Plus, CheckCircle2, RefreshCw, X
+  Wrench, MapPin, Camera, ShieldCheck, AlertTriangle, Plus, CheckCircle2, RefreshCw, X, Sun, ClipboardCheck
 } from 'lucide-react';
 import api from '../../../services/api';
 import toast from 'react-hot-toast';
@@ -35,6 +35,18 @@ const OmTechnicianPortal = () => {
     affected_capacity_kwp: '',
   });
 
+  // Daily Generation modal
+  const [showGen, setShowGen] = useState(false);
+  const [genForm, setGenForm] = useState({
+    om_plant_id: '',
+    log_date: new Date().toISOString().slice(0, 10),
+    exported_kwh: '',
+    poa_irradiance_kwh_m2: '',
+    grid_outage_hours: 0,
+    plant_downtime_hours: 0,
+    notes: '',
+  });
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -42,7 +54,9 @@ const OmTechnicianPortal = () => {
       const res = await api.get(`/solar/om-tech/${token}`);
       setData(res.data);
       if (res.data?.plants?.length > 0 && !faultForm.om_plant_id) {
-        setFaultForm(f => ({ ...f, om_plant_id: String(res.data.plants[0].id) }));
+        const firstPid = String(res.data.plants[0].id);
+        setFaultForm(f => ({ ...f, om_plant_id: firstPid }));
+        setGenForm(g => ({ ...g, om_plant_id: firstPid }));
       }
       if (activeWo) {
         const refreshed = (res.data.work_orders || []).find(w => w.id === activeWo.id);
@@ -139,6 +153,38 @@ const OmTechnicianPortal = () => {
     }
   };
 
+  const handleFieldChecklist = async (item, updates) => {
+    try {
+      await api.post(`/solar/om-tech/${token}/checklist/${item.id}`, {
+        result: updates.result ?? item.result,
+        measured_value: updates.measured_value !== undefined ? updates.measured_value : item.measured_value,
+      });
+      toast.success('Checklist updated');
+      loadOverview();
+    } catch {
+      toast.error('Checklist update failed');
+    }
+  };
+
+  const handleSubmitGeneration = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post(`/solar/om-tech/${token}/generation`, {
+        ...genForm,
+        exported_kwh: Number(genForm.exported_kwh),
+        poa_irradiance_kwh_m2: genForm.poa_irradiance_kwh_m2 === '' ? null : Number(genForm.poa_irradiance_kwh_m2),
+      });
+      toast.success('Daily generation submitted!');
+      setShowGen(false);
+      setGenForm(g => ({ ...g, exported_kwh: '', poa_irradiance_kwh_m2: '', notes: '' }));
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Generation entry failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading && !data) {
     return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading Field Portal...</div>;
   }
@@ -181,12 +227,15 @@ const OmTechnicianPortal = () => {
           </div>
           <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{tech.name}</div>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-primary" style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }} onClick={() => setShowReport(true)}>
-            <Plus size={15} /> Report Fault
+        <div style={{ display: 'flex', gap: '0.45rem' }}>
+          <button className="btn btn-outline" style={{ padding: '0.4rem 0.65rem', fontSize: '0.76rem', color: '#fff', borderColor: '#a78bfa' }} onClick={() => setShowGen(true)}>
+            <Sun size={14} /> Gen Log
+          </button>
+          <button className="btn btn-primary" style={{ padding: '0.4rem 0.65rem', fontSize: '0.76rem' }} onClick={() => setShowReport(true)}>
+            <Plus size={14} /> Fault
           </button>
           <button className="icon-btn" style={{ color: '#fff' }} onClick={loadOverview}>
-            <RefreshCw size={18} />
+            <RefreshCw size={17} />
           </button>
         </div>
       </header>
@@ -275,6 +324,38 @@ const OmTechnicianPortal = () => {
               </label>
             </div>
 
+            {/* Field PM Checklist */}
+            {activeWo.checklist?.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <ClipboardCheck size={16} color={OM_PRIMARY} /> PM Checklist
+                </div>
+                {activeWo.checklist.map(item => (
+                  <div key={item.id} style={{ padding: '0.6rem', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--surface-2)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>{item.sort_order}. {item.title}</div>
+                    <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      {['pass', 'fail', 'na'].map(rv => (
+                        <button key={rv} type="button" onClick={() => handleFieldChecklist(item, { result: rv })} style={{
+                          padding: '0.2rem 0.55rem', fontSize: '0.7rem', fontWeight: 700, borderRadius: 5, border: '1px solid var(--surface-2)',
+                          textTransform: 'uppercase', cursor: 'pointer',
+                          background: item.result === rv ? (rv === 'pass' ? '#059669' : rv === 'fail' ? '#dc2626' : '#64748b') : '#fff',
+                          color: item.result === rv ? '#fff' : 'var(--text-secondary)',
+                        }}>{rv}</button>
+                      ))}
+                      {item.input_type === 'numeric' && (
+                        <input
+                          type="number" step="0.01" className="form-control" style={{ maxWidth: 120, padding: '0.25rem 0.45rem', fontSize: '0.78rem' }}
+                          placeholder={item.unit || 'Val'}
+                          defaultValue={item.measured_value ?? ''}
+                          onBlur={e => e.target.value !== '' && handleFieldChecklist(item, { measured_value: Number(e.target.value) })}
+                        />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Quick Action Buttons */}
             {!['resolved', 'closed'].includes(activeWo.status) && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
@@ -361,6 +442,32 @@ const OmTechnicianPortal = () => {
               <button type="submit" className="btn btn-primary" disabled={busy}>
                 {busy ? 'Submitting...' : 'Submit Fault Report'}
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Generation Entry Modal */}
+      {showGen && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="card" style={{ width: '100%', maxWidth: '460px', padding: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+              <h3 style={{ margin: 0 }}>Log Daily Generation</h3>
+              <button className="icon-btn" onClick={() => setShowGen(false)}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleSubmitGeneration} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <select className="form-control" required value={genForm.om_plant_id} onChange={e => setGenForm({ ...genForm, om_plant_id: e.target.value })}>
+                <option value="">-- Select Plant --</option>
+                {plants.map(p => <option key={p.id} value={p.id}>{p.plant_code} – {p.name}</option>)}
+              </select>
+              <input type="date" className="form-control" required value={genForm.log_date} onChange={e => setGenForm({ ...genForm, log_date: e.target.value })} />
+              <input type="number" step="0.01" className="form-control" required placeholder="Exported AC Energy (kWh)" value={genForm.exported_kwh} onChange={e => setGenForm({ ...genForm, exported_kwh: e.target.value })} />
+              <input type="number" step="0.001" className="form-control" placeholder="Pyranometer POA Irradiance (kWh/m², optional)" value={genForm.poa_irradiance_kwh_m2} onChange={e => setGenForm({ ...genForm, poa_irradiance_kwh_m2: e.target.value })} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <input type="number" step="0.1" className="form-control" placeholder="Grid outage hrs" value={genForm.grid_outage_hours} onChange={e => setGenForm({ ...genForm, grid_outage_hours: Number(e.target.value) })} />
+                <input type="number" step="0.1" className="form-control" placeholder="Plant downtime hrs" value={genForm.plant_downtime_hours} onChange={e => setGenForm({ ...genForm, plant_downtime_hours: Number(e.target.value) })} />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Submitting...' : 'Save Generation Log'}</button>
             </form>
           </div>
         </div>

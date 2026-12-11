@@ -10,6 +10,10 @@ import {
   ShieldCheck,
   LogOut,
   ExternalLink,
+  Calendar,
+  ClipboardList,
+  Droplets,
+  BarChart3,
 } from 'lucide-react';
 import useAuthStore from '../../../store/authStore';
 import api from '../../../services/api';
@@ -71,9 +75,18 @@ export const OmSidebar = ({ isMobileOpen, closeMobileOpen }) => {
       ],
     },
     {
+      title: 'Performance',
+      items: [
+        { name: 'Generation & KPIs', path: '/solar/om/admin/generation', icon: BarChart3 },
+        { name: 'Cleaning & Soiling', path: '/solar/om/admin/cleaning', icon: Droplets },
+      ],
+    },
+    {
       title: 'Maintenance & Field',
       items: [
         { name: 'Work Orders', path: '/solar/om/admin/work-orders', icon: Wrench, badge: openWoCount },
+        { name: 'PM Planner & Calendar', path: '/solar/om/admin/pm-planner', icon: Calendar },
+        { name: 'PM Templates', path: '/solar/om/admin/pm-templates', icon: ClipboardList },
         { name: 'Technician Links', path: '/solar/om/admin/technicians', icon: Smartphone },
       ],
     },

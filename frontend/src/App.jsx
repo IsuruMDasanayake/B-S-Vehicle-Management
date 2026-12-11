@@ -120,6 +120,10 @@ import OmWorkOrderDetail from './pages/Solar/OM/OmWorkOrderDetail';
 import OmTechnicianLinks from './pages/Solar/OM/OmTechnicianLinks';
 import OmTechnicianPortal from './pages/Solar/OM/OmTechnicianPortal';
 import OmRoles from './pages/Solar/OM/OmRoles';
+import OmPmTemplates from './pages/Solar/OM/OmPmTemplates';
+import OmPmPlanner from './pages/Solar/OM/OmPmPlanner';
+import OmGeneration from './pages/Solar/OM/OmGeneration';
+import OmCleaning from './pages/Solar/OM/OmCleaning';
 
 const ProtectedRoute = ({ children }) => {
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
@@ -355,6 +359,10 @@ function App() {
         <Route path="assets" element={<OmAssets />} />
         <Route path="work-orders" element={<OmWorkOrders />} />
         <Route path="work-orders/:id" element={<OmWorkOrderDetail />} />
+        <Route path="pm-templates" element={<OmPmTemplates />} />
+        <Route path="pm-planner" element={<OmPmPlanner />} />
+        <Route path="generation" element={<OmGeneration />} />
+        <Route path="cleaning" element={<OmCleaning />} />
         <Route path="technicians" element={<OmTechnicianLinks />} />
         <Route
           path="roles"

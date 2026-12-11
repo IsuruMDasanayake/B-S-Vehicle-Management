@@ -15,6 +15,7 @@ class OmWorkOrder extends Model
         'wo_number',
         'om_plant_id',
         'om_asset_id',
+        'om_pm_schedule_id',
         'type',
         'severity',
         'status',
@@ -31,6 +32,7 @@ class OmWorkOrder extends Model
         'reported_by_user_id',
         'reported_by_name',
         'reported_at',
+        'due_date',
         'acknowledged_at',
         'assigned_at',
         'checked_in_at',
@@ -77,6 +79,7 @@ class OmWorkOrder extends Model
         'checkout_lat'            => 'float',
         'checkout_lng'            => 'float',
         'reported_at'             => 'datetime',
+        'due_date'                => 'date:Y-m-d',
         'acknowledged_at'         => 'datetime',
         'assigned_at'             => 'datetime',
         'checked_in_at'           => 'datetime',
@@ -222,5 +225,15 @@ class OmWorkOrder extends Model
     public function photos(): HasMany
     {
         return $this->hasMany(OmWorkOrderPhoto::class, 'om_work_order_id')->orderByDesc('created_at');
+    }
+
+    public function pmSchedule(): BelongsTo
+    {
+        return $this->belongsTo(OmPmSchedule::class, 'om_pm_schedule_id');
+    }
+
+    public function checklist(): HasMany
+    {
+        return $this->hasMany(OmWorkOrderChecklist::class, 'om_work_order_id')->orderBy('sort_order');
     }
 }
