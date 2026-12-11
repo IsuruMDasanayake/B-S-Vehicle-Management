@@ -310,6 +310,45 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('activity-logs', [\App\Http\Controllers\Api\Solar\Finance\SolarFinanceActivityLogController::class, 'index']);
         Route::post('activity-logs', [\App\Http\Controllers\Api\Solar\Finance\SolarFinanceActivityLogController::class, 'store']);
     });
+
+    // ── Solar Operations & Maintenance (O&M) Division (Authenticated) ──────────
+    Route::prefix('solar/om')->group(function () {
+        // Dashboard
+        Route::get('dashboard/stats', [\App\Http\Controllers\Api\Solar\OM\OmDashboardController::class, 'stats']);
+
+        // Plants & Construction Handover
+        Route::get('plants/handover-candidates', [\App\Http\Controllers\Api\Solar\OM\OmPlantController::class, 'handoverCandidates']);
+        Route::post('plants/handover/{project}', [\App\Http\Controllers\Api\Solar\OM\OmPlantController::class, 'handoverFromProject']);
+        Route::apiResource('plants', \App\Http\Controllers\Api\Solar\OM\OmPlantController::class)
+            ->parameters(['plants' => 'omPlant']);
+        Route::post('plants/{omPlant}/documents', [\App\Http\Controllers\Api\Solar\OM\OmPlantController::class, 'storeDocument']);
+        Route::patch('documents/{document}/verify', [\App\Http\Controllers\Api\Solar\OM\OmPlantController::class, 'toggleDocumentVerify']);
+        Route::delete('documents/{document}', [\App\Http\Controllers\Api\Solar\OM\OmPlantController::class, 'destroyDocument']);
+
+        // Assets Register & Bulk Excel/CSV Import
+        Route::get('assets/import-template', [\App\Http\Controllers\Api\Solar\OM\OmAssetController::class, 'downloadTemplate']);
+        Route::post('assets/bulk-import', [\App\Http\Controllers\Api\Solar\OM\OmAssetController::class, 'bulkImport']);
+        Route::apiResource('assets', \App\Http\Controllers\Api\Solar\OM\OmAssetController::class)
+            ->parameters(['assets' => 'omAsset']);
+
+        // Work Orders (CMMS Core)
+        Route::apiResource('work-orders', \App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class)
+            ->parameters(['work-orders' => 'omWorkOrder']);
+        Route::post('work-orders/{omWorkOrder}/transition', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'transitionStatus']);
+        Route::post('work-orders/{omWorkOrder}/activities', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'addActivity']);
+        Route::post('work-orders/{omWorkOrder}/photos', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'uploadPhotos']);
+        Route::delete('work-order-photos/{photo}', [\App\Http\Controllers\Api\Solar\OM\OmWorkOrderController::class, 'deletePhoto']);
+
+        // Technician & O&M Sub-Contractor Mobile Links
+        Route::apiResource('technician-links', \App\Http\Controllers\Api\Solar\OM\OmTechnicianLinkController::class)
+            ->parameters(['technician-links' => 'omTechnicianLink'])
+            ->except(['show']);
+        Route::post('technician-links/{omTechnicianLink}/regenerate-token', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianLinkController::class, 'regenerateToken']);
+
+        // O&M Roles Management
+        Route::get('roles/users', [\App\Http\Controllers\Api\Solar\OM\OmRoleController::class, 'index']);
+        Route::post('roles/users/{user}', [\App\Http\Controllers\Api\Solar\OM\OmRoleController::class, 'updateUserRole']);
+    });
 });
 
 // ── Solar Supervisor Upload (Public — no auth, token-based) ───────────────────
@@ -341,6 +380,14 @@ Route::prefix('solar/finance-mobile')->group(function () {
 // ── Solar Finance Voucher Verification (Public for QR code scans) ──────────────
 Route::get('solar/finance/vouchers/verify/{ref}', [\App\Http\Controllers\Api\Solar\Finance\SolarVoucherVerificationController::class, 'verify']);
 Route::get('solar/finance-vouchers/verify/{ref}', [\App\Http\Controllers\Api\Solar\Finance\SolarVoucherVerificationController::class, 'verify']);
+
+// ── Solar O&M Field Technician Mobile Portal (Public — token-based) ───────────
+Route::prefix('solar/om-tech')->group(function () {
+    Route::get('{token}', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'overview']);
+    Route::post('{token}/work-orders/{workOrder}/update', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'updateWorkOrder']);
+    Route::post('{token}/work-orders/{workOrder}/photos', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'uploadPhotos']);
+    Route::post('{token}/report-fault', [\App\Http\Controllers\Api\Solar\OM\OmTechnicianPortalController::class, 'reportFault']);
+});
 
 
 

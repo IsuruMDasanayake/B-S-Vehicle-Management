@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Sun, Users, Landmark } from 'lucide-react';
+import { Sun, Users, Landmark, Wrench } from 'lucide-react';
 
 const SolarPortal = () => {
   const navigate = useNavigate();
@@ -37,6 +37,17 @@ const SolarPortal = () => {
       iconBg: 'rgba(16,185,129,0.1)',
       iconColor: '#10b981',
       path: '/solar/finance/login',
+    },
+    {
+      id: 'om',
+      title: 'Operations & Maintenance',
+      subtitle: 'Solar O&M Portal',
+      description: 'Utility-scale plant register, asset hierarchy, corrective work orders, SLA tracking & field technicians.',
+      icon: <Wrench size={32} />,
+      hoverColor: '#7c3aed',
+      iconBg: 'rgba(124,58,237,0.1)',
+      iconColor: '#7c3aed',
+      path: '/solar/om/login',
     }
   ];
 
@@ -65,12 +76,11 @@ const SolarPortal = () => {
         </div>
 
         <div
-          className="grid-cols-3"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: '2rem',
-            maxWidth: '1050px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+            gap: '1.75rem',
+            maxWidth: '1240px',
             width: '100%',
           }}
         >
