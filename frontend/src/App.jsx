@@ -108,6 +108,19 @@ import SolarNotifications from './pages/Solar/Admin/SolarNotifications';
 // Solar Public
 import SupervisorUpload from './pages/Solar/Upload/SupervisorUpload';
 
+// Solar O&M Division
+import SolarOmLogin from './pages/Solar/OM/SolarOmLogin';
+import OmLayout from './pages/Solar/OM/OmLayout';
+import OmDashboard from './pages/Solar/OM/OmDashboard';
+import OmPlants from './pages/Solar/OM/OmPlants';
+import OmPlantDetail from './pages/Solar/OM/OmPlantDetail';
+import OmAssets from './pages/Solar/OM/OmAssets';
+import OmWorkOrders from './pages/Solar/OM/OmWorkOrders';
+import OmWorkOrderDetail from './pages/Solar/OM/OmWorkOrderDetail';
+import OmTechnicianLinks from './pages/Solar/OM/OmTechnicianLinks';
+import OmTechnicianPortal from './pages/Solar/OM/OmTechnicianPortal';
+import OmRoles from './pages/Solar/OM/OmRoles';
+
 const ProtectedRoute = ({ children }) => {
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   return isAuthenticated ? children : <Navigate to="/vehicle/login" replace />;
@@ -316,6 +329,46 @@ function App() {
 
       {/* ── Solar Public Upload (No auth) ─────────────────────────────────── */}
       <Route path="/upload/:token" element={<SupervisorUpload />} />
+
+      {/* ── Solar O&M Sub-Division (Separate Portal) ──────────────────────── */}
+      <Route path="/solar/om/login" element={<SolarOmLogin />} />
+      <Route path="/solar/om/tech/:token" element={<OmTechnicianPortal />} />
+      <Route path="/solar/om/dashboard" element={<Navigate to="/solar/om/admin/dashboard" replace />} />
+      <Route path="/solar/om" element={<Navigate to="/solar/om/admin/dashboard" replace />} />
+
+      <Route
+        path="/solar/om/admin"
+        element={
+          <RoleProtectedRoute
+            allowedRoles={['super_admin', 'solar_admin', 'solar_om_manager', 'solar_om_engineer', 'solar_om_viewer']}
+            fallbackLogin="/solar/om/login"
+            fallbackUnauthorized="/solar/om/login"
+          >
+            <OmLayout />
+          </RoleProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard" element={<OmDashboard />} />
+        <Route path="plants" element={<OmPlants />} />
+        <Route path="plants/:id" element={<OmPlantDetail />} />
+        <Route path="assets" element={<OmAssets />} />
+        <Route path="work-orders" element={<OmWorkOrders />} />
+        <Route path="work-orders/:id" element={<OmWorkOrderDetail />} />
+        <Route path="technicians" element={<OmTechnicianLinks />} />
+        <Route
+          path="roles"
+          element={
+            <RoleProtectedRoute
+              allowedRoles={['super_admin', 'solar_om_manager']}
+              fallbackLogin="/solar/om/login"
+              fallbackUnauthorized="/solar/om/admin/dashboard"
+            >
+              <OmRoles />
+            </RoleProtectedRoute>
+          }
+        />
+      </Route>
 
       {/* ── Legacy redirect — old /login path ────────────────────────── */}
       <Route path="/login" element={<Navigate to="/vehicle/login" replace />} />
