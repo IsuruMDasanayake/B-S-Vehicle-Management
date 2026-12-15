@@ -14,6 +14,11 @@ import {
   ClipboardList,
   Droplets,
   BarChart3,
+  Package,
+  Shield,
+  ScanEye,
+  FileSignature,
+  FileBarChart2,
 } from 'lucide-react';
 import useAuthStore from '../../../store/authStore';
 import api from '../../../services/api';
@@ -87,7 +92,17 @@ export const OmSidebar = ({ isMobileOpen, closeMobileOpen }) => {
         { name: 'Work Orders', path: '/solar/om/admin/work-orders', icon: Wrench, badge: openWoCount },
         { name: 'PM Planner & Calendar', path: '/solar/om/admin/pm-planner', icon: Calendar },
         { name: 'PM Templates', path: '/solar/om/admin/pm-templates', icon: ClipboardList },
+        { name: 'Inspections & Tests', path: '/solar/om/admin/inspections', icon: ScanEye },
         { name: 'Technician Links', path: '/solar/om/admin/technicians', icon: Smartphone },
+      ],
+    },
+    {
+      title: 'Spares, Contracts & Reports',
+      items: [
+        { name: 'Spare Parts Store', path: '/solar/om/admin/spares', icon: Package },
+        { name: 'Warranty & RMA', path: '/solar/om/admin/warranty-rma', icon: Shield },
+        { name: 'Contracts & Billing', path: '/solar/om/admin/contracts', icon: FileSignature },
+        { name: 'Monthly O&M Reports', path: '/solar/om/admin/reports', icon: FileBarChart2 },
       ],
     },
     ...(canManageRoles ? [{

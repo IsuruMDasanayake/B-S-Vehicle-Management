@@ -14,6 +14,7 @@ class SolarCashRequest extends Model
         'request_no',
         'requester_id',
         'solar_project_id',
+        'om_plant_id',
         'amount_requested',
         'amount_approved',
         'category',
