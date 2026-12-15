@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\HR;
 
 use App\Http\Controllers\Controller;
+use App\Models\HrAttendance;
 use App\Models\HrLeave;
 use App\Models\HrEmployee;
 use Illuminate\Http\Request;
@@ -120,6 +121,43 @@ class HrLeaveController extends Controller
             ];
         }
 
+        // Roster Leave Balance (for Site / Roster employees: 10 working days = 3 Roster days)
+        if ($employee->is_roster_employee) {
+            $fullWorkedDays = HrAttendance::where('employee_id', $employee->id)
+                ->whereYear('date', $targetYear)
+                ->whereIn('status', ['present', 'late', 'short_leave'])
+                ->count();
+
+            $halfWorkedDays = HrAttendance::where('employee_id', $employee->id)
+                ->whereYear('date', $targetYear)
+                ->where('status', 'half_day')
+                ->count();
+
+            $workedDays = round($fullWorkedDays + ($halfWorkedDays * 0.5), 1);
+            $completedCycles = (int) floor($workedDays / 10);
+            $earnedRosterDays = (float) ($completedCycles * 3);
+            $nextCycleProgress = round($workedDays - ($completedCycles * 10), 1);
+
+            $usedRoster = (float) HrLeave::where('employee_id', $employee->id)
+                ->where('leave_type', 'roster')
+                ->whereIn('status', ['approved', 'pending', 'manager_approved'])
+                ->whereYear('start_date', $targetYear)
+                ->sum('days_count');
+
+            $balances[] = [
+                'type'                => 'Roster Leave',
+                'key'                 => 'roster',
+                'total'               => $earnedRosterDays,
+                'used'                => $usedRoster,
+                'remaining'           => max(0, round($earnedRosterDays - $usedRoster, 2)),
+                'unit'                => 'days',
+                'worked_days'         => $workedDays,
+                'next_cycle_progress' => $nextCycleProgress,
+                'cycle_work_days'     => 10,
+                'cycle_roster_days'   => 3,
+            ];
+        }
+
         return $balances;
     }
 
@@ -142,13 +180,17 @@ class HrLeaveController extends Controller
         if (!$employee) return response()->json(['message' => 'Employee not found'], 404);
 
         $validated = $request->validate([
-            'leave_type' => 'required|in:annual,casual,medical,short',
+            'leave_type' => 'required|in:annual,casual,medical,short,roster',
             'start_date' => 'required|date',
             'end_date'   => 'required_unless:leave_type,short|date|after_or_equal:start_date|nullable',
             'days_count' => 'exclude_if:leave_type,short|required_unless:leave_type,short|numeric|min:0.5',
             'hours_count'=> 'required_if:leave_type,short|integer|min:1|max:2|nullable',
             'reason'     => 'nullable|string|max:500',
         ]);
+
+        if ($validated['leave_type'] === 'roster' && !$employee->is_roster_employee) {
+            return response()->json(['message' => 'Roster leave is only available for Roster / Site employees.'], 403);
+        }
 
         $startDate = Carbon::parse($validated['start_date']);
         $year = $startDate->year;
@@ -185,6 +227,12 @@ class HrLeaveController extends Controller
             
         } else {
             if (($balanceRecord['used'] + $validated['days_count']) > $balanceRecord['total']) {
+                if ($typeStr === 'roster') {
+                    $worked = $balanceRecord['worked_days'] ?? 0;
+                    return response()->json([
+                        'message' => "Insufficient roster leave balance. You have {$balanceRecord['remaining']} day(s) remaining ({$worked} working days logged; 3 Roster days are earned per 10 working days).",
+                    ], 422);
+                }
                 return response()->json(['message' => "Insufficient {$typeStr} leave balance. You have {$balanceRecord['remaining']} days remaining."], 422);
             }
             $validated['hours_count'] = null;
@@ -361,12 +409,13 @@ class HrLeaveController extends Controller
             ->get();
 
         return response()->json($employees->map(fn($emp) => [
-            'id'         => $emp->id,
-            'name'       => $emp->full_name,
-            'department' => $emp->department?->name,
-            'designation'=> $emp->designation?->name,
-            'joined_date'=> $emp->joined_date,
-            'balances'   => $this->calculateLeaveBalances($emp, $year),
+            'id'                 => $emp->id,
+            'name'               => $emp->full_name,
+            'department'         => $emp->department?->name,
+            'designation'        => $emp->designation?->name,
+            'joined_date'        => $emp->joined_date,
+            'is_roster_employee' => (bool) $emp->is_roster_employee,
+            'balances'           => $this->calculateLeaveBalances($emp, $year),
         ]));
     }
 

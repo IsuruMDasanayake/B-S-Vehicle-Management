@@ -381,8 +381,9 @@ class HrAttendanceController extends Controller
 
     /**
      * Expand approved leaves (non-short) for an employee within a given Y-m month into a map of date => HrLeave.
+     * For Roster / Site employees, Saturdays & Sundays are normal working days and are NOT skipped.
      */
-    private function getApprovedLeaveDateMap(int $employeeId, string $month): array
+    private function getApprovedLeaveDateMap(int $employeeId, string $month, bool $isRosterEmployee = false): array
     {
         $monthStart = Carbon::parse($month . '-01')->startOfDay();
         $monthEnd   = $monthStart->copy()->endOfMonth()->endOfDay();
@@ -402,7 +403,7 @@ class HrAttendanceController extends Controller
             if ($end->gt($monthEnd)) $end = $monthEnd->copy();
 
             for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-                if (!$d->isWeekend()) {
+                if ($isRosterEmployee || $leave->leave_type === 'roster' || !$d->isWeekend()) {
                     $dateMap[$d->toDateString()] = $leave;
                 }
             }
@@ -446,7 +447,8 @@ class HrAttendanceController extends Controller
      */
     private function mergeApprovedLeavesIntoHistory(int $employeeId, string $month, $attendances)
     {
-        $leaveDateMap      = $this->getApprovedLeaveDateMap($employeeId, $month);
+        $isRosterEmp       = (bool) HrEmployee::where('id', $employeeId)->value('is_roster_employee');
+        $leaveDateMap      = $this->getApprovedLeaveDateMap($employeeId, $month, $isRosterEmp);
         $shortLeaveDateMap = $this->getShortLeaveDateMap($employeeId, $month);
 
         $byDate = [];
@@ -465,7 +467,7 @@ class HrAttendanceController extends Controller
 
             if (isset($leaveDateMap[$dateStr]) && (empty($arr['clock_in_time']) || $arr['status'] === 'absent')) {
                 $lv = $leaveDateMap[$dateStr];
-                $arr['status'] = 'leave';
+                $arr['status'] = $lv->leave_type === 'roster' ? 'roster' : 'leave';
                 $arr['leave_type'] = $lv->leave_type;
                 $arr['notes'] = $arr['notes'] ?: (ucfirst($lv->leave_type) . ' Leave' . ($lv->reason ? ': ' . $lv->reason : ''));
             }
@@ -482,7 +484,7 @@ class HrAttendanceController extends Controller
                     'clock_in_time'      => null,
                     'clock_out_time'     => null,
                     'working_hours'      => null,
-                    'status'             => 'leave',
+                    'status'             => $lv->leave_type === 'roster' ? 'roster' : 'leave',
                     'leave_type'         => $lv->leave_type,
                     'notes'              => ucfirst($lv->leave_type) . ' Leave' . ($lv->reason ? ': ' . $lv->reason : ''),
                     'is_approved_leave'  => true,
@@ -658,6 +660,7 @@ class HrAttendanceController extends Controller
             $approvedLeave = $emp->leaves->first();
 
             if ($approvedLeave) {
+                $leaveStatus = $approvedLeave->leave_type === 'roster' ? 'roster' : 'leave';
                 if (empty($attList)) {
                     $empArr['attendances'] = [[
                         'id'                => null,
@@ -666,13 +669,13 @@ class HrAttendanceController extends Controller
                         'clock_in_time'     => null,
                         'clock_out_time'    => null,
                         'working_hours'     => null,
-                        'status'            => 'leave',
+                        'status'            => $leaveStatus,
                         'leave_type'        => $approvedLeave->leave_type,
                         'notes'             => ucfirst($approvedLeave->leave_type) . ' Leave' . ($approvedLeave->reason ? ': ' . $approvedLeave->reason : ''),
                         'is_approved_leave' => true,
                     ]];
                 } elseif (empty($attList[0]['clock_in_time']) || $attList[0]['status'] === 'absent') {
-                    $empArr['attendances'][0]['status'] = 'leave';
+                    $empArr['attendances'][0]['status'] = $leaveStatus;
                     $empArr['attendances'][0]['leave_type'] = $approvedLeave->leave_type;
                 }
             }
@@ -697,7 +700,7 @@ class HrAttendanceController extends Controller
             'date'           => 'required|date',
             'clock_in_time'  => 'nullable|date',
             'clock_out_time' => 'nullable|date',
-            'status'         => 'required|in:present,absent,late,half_day,leave,missing,short_leave',
+            'status'         => 'required|in:present,absent,late,half_day,leave,roster,missing,short_leave',
             'notes'          => 'nullable|string',
         ]);
 
@@ -733,7 +736,7 @@ class HrAttendanceController extends Controller
         $validated = $request->validate([
             'clock_in_time'  => 'nullable|date',
             'clock_out_time' => 'nullable|date',
-            'status'         => 'required|in:present,absent,late,half_day,leave,missing,short_leave',
+            'status'         => 'required|in:present,absent,late,half_day,leave,roster,missing,short_leave',
             'notes'          => 'nullable|string',
         ]);
 
@@ -827,10 +830,10 @@ class HrAttendanceController extends Controller
                 if ($end->gt($monthEnd)) $end = $monthEnd->copy();
 
                 for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-                    if (!$d->isWeekend()) {
+                    if ($emp->is_roster_employee || $leave->leave_type === 'roster' || !$d->isWeekend()) {
                         $dateStr = $d->toDateString();
                         if (!isset($attMap[$dateStr]) || $attMap[$dateStr] === 'absent') {
-                            $attMap[$dateStr] = 'leave';
+                            $attMap[$dateStr] = $leave->leave_type === 'roster' ? 'roster' : 'leave';
                         }
                     }
                 }
@@ -882,6 +885,7 @@ class HrAttendanceController extends Controller
             }
 
             $leaveDaysCount = 0;
+            $rosterDaysCount = 0;
             foreach ($emp->leaves as $leave) {
                 $start = Carbon::parse($leave->start_date)->startOfDay();
                 $end   = Carbon::parse($leave->end_date ?? $leave->start_date)->startOfDay();
@@ -889,29 +893,37 @@ class HrAttendanceController extends Controller
                 if ($end->gt($monthEnd)) $end = $monthEnd->copy();
 
                 for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-                    if (!$d->isWeekend() && !isset($attendedDates[$d->toDateString()])) {
-                        $attendedDates[$d->toDateString()] = 'leave';
-                        $leaveDaysCount++;
+                    if (($emp->is_roster_employee || $leave->leave_type === 'roster' || !$d->isWeekend()) && !isset($attendedDates[$d->toDateString()])) {
+                        if ($leave->leave_type === 'roster') {
+                            $attendedDates[$d->toDateString()] = 'roster';
+                            $rosterDaysCount++;
+                        } else {
+                            $attendedDates[$d->toDateString()] = 'leave';
+                            $leaveDaysCount++;
+                        }
                     }
                 }
             }
 
+            $empWorkingDays = $emp->is_roster_employee ? (int) $monthStart->daysInMonth : $workingDays;
             $attended = $att->whereIn('status', ['present', 'late', 'short_leave'])->count();
             return [
                 'employee_id'          => $emp->employee_id,
                 'name'                 => $emp->full_name,
                 'department'           => $emp->department?->name ?? 'N/A',
-                'working_days'         => $workingDays,
+                'is_roster_employee'   => (bool) $emp->is_roster_employee,
+                'working_days'         => $empWorkingDays,
                 'present'              => $att->where('status', 'present')->count(),
                 'late'                 => $att->where('status', 'late')->count(),
                 'short_leave'          => $att->where('status', 'short_leave')->count(),
                 'half_day'             => $att->where('status', 'half_day')->count(),
                 'missing'              => $att->where('status', 'missing')->count(),
+                'roster'               => $rosterDaysCount,
                 'leave'                => $leaveDaysCount + $att->where('status', 'leave')->count(),
                 'absent'               => $att->where('status', 'absent')->count(),
                 'total_working_hours' => round($att->sum('working_hours'), 1),
-                'attendance_rate'     => $workingDays > 0
-                    ? round(($attended / $workingDays) * 100, 1)
+                'attendance_rate'     => $empWorkingDays > 0
+                    ? round(($attended / $empWorkingDays) * 100, 1)
                     : 0,
             ];
         });

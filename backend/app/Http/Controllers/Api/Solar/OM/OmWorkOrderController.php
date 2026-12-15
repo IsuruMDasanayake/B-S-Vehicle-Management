@@ -143,6 +143,7 @@ class OmWorkOrderController extends Controller
             'activities',
             'photos',
             'checklist.linkedCorrectiveWorkOrder:id,wo_number,status',
+            'spareMovements.sparePart:id,part_code,name,unit',
         ]);
 
         // Live impact preview for open WOs

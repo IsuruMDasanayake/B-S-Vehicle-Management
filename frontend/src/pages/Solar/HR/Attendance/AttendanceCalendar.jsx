@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../../../services/api';
 import toast from 'react-hot-toast';
 
-// Status display: P / A / L / M / H / LV
+// Status display: P / A / L / M / H / LV / R
 const STATUS_CELL = {
   present:     { label: 'P',   color: '#fff',    bg: '#22c55e',           title: 'Present' },
   late:        { label: 'L',   color: '#fff',    bg: '#f59e0b',           title: 'Late' },
@@ -12,6 +12,7 @@ const STATUS_CELL = {
   missing:     { label: 'M',   color: '#fff',    bg: '#e11d48',           title: 'Missing Attendance' },
   absent:      { label: 'A',   color: '#fff',    bg: '#ef4444',           title: 'Absent' },
   half_day:    { label: 'H',   color: '#fff',    bg: '#8b5cf6',           title: 'Half Day' },
+  roster:      { label: 'R',   color: '#fff',    bg: '#2563eb',           title: 'Roster Leave' },
   leave:       { label: 'LV',  color: '#fff',    bg: '#3b82f6',           title: 'Leave' },
   weekend:     { label: '—',   color: '#6b7280', bg: 'var(--surface-2)', title: 'Weekend' },
   holiday:     { label: 'PH',  color: '#fff',    bg: '#ec4899',           title: 'Holiday / Poya' },
@@ -103,13 +104,14 @@ const AttendanceCalendar = () => {
   const dayNums = Array.from({ length: days }, (_, i) => i + 1);
 
   // Summary per employee
-  const getSummary = (empId) => {
-    const rec = attendanceMap[empId] || {};
+  const getSummary = (emp) => {
+    const rec = attendanceMap[emp.id] || {};
+    const isRosterEmp = Boolean(emp.is_roster_employee);
     const todayStr = new Date().toISOString().split('T')[0];
-    const counts = { present: 0, late: 0, short_leave: 0, missing: 0, absent: 0, half_day: 0, leave: 0 };
+    const counts = { present: 0, late: 0, short_leave: 0, missing: 0, absent: 0, half_day: 0, roster: 0, leave: 0 };
     dayNums.forEach(d => {
       const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
-      if (isWeekend(dateStr)) return;
+      if (!isRosterEmp && isWeekend(dateStr)) return;
       let s = rec[dateStr];
       if (!s && dateStr <= todayStr) s = 'absent';
       if (s && counts[s] !== undefined) counts[s]++;
@@ -128,7 +130,7 @@ const AttendanceCalendar = () => {
           </button>
           <div>
             <h1 style={{ fontSize: '1.75rem' }}>Monthly Calendar</h1>
-            <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>Attendance overview — P / A / L / H / LV</p>
+            <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>Attendance overview — P / A / L / H / R / LV</p>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
@@ -195,26 +197,36 @@ const AttendanceCalendar = () => {
                 <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: 'var(--text-muted)', minWidth: '54px' }}>L</th>
                 <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: 'var(--text-muted)', minWidth: '54px' }}>SL</th>
                 <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: 'var(--text-muted)', minWidth: '54px' }}>M</th>
+                <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: '#2563eb', minWidth: '54px' }}>R</th>
                 <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: 'var(--text-muted)', minWidth: '54px' }}>LV</th>
                 <th style={{ padding: '0.6rem 0.75rem', textAlign: 'center', background: 'var(--surface)', borderBottom: '1px solid var(--surface-2)', fontSize: '0.65rem', color: 'var(--text-muted)', minWidth: '54px' }}>A</th>
               </tr>
             </thead>
             <tbody>
               {employees.map(emp => {
-                const summary = getSummary(emp.id);
+                const isRosterEmp = Boolean(emp.is_roster_employee);
+                const summary = getSummary(emp);
                 return (
                   <tr key={emp.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
                     <td style={{ padding: '0.5rem 1rem', background: 'var(--card)', position: 'sticky', left: 0, zIndex: 1, borderRight: '1px solid var(--surface-2)' }}>
                       <div style={{ fontWeight: 600, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '150px' }}>{emp.full_name}</div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{emp.employee_id}</div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <span>{emp.employee_id}</span>
+                        {isRosterEmp && (
+                          <span title="Roster / Site Employee (works weekends; 10 days = 3 Roster days)" style={{ fontSize: '0.58rem', fontWeight: 800, padding: '0.05rem 0.32rem', borderRadius: '4px', background: '#dbeafe', color: '#1d4ed8' }}>
+                            ROSTER
+                          </span>
+                        )}
+                      </div>
                     </td>
                     {dayNums.map(d => {
                       const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
                       const weekend = isWeekend(dateStr);
+                      const treatAsWeekend = weekend && !isRosterEmp;
                       const todayStr = new Date().toISOString().split('T')[0];
                       let status = attendanceMap[emp.id]?.[dateStr];
                       
-                      if (weekend) {
+                      if (treatAsWeekend) {
                         status = 'weekend';
                       } else if (!status && dateStr <= todayStr) {
                         status = 'absent';
@@ -228,7 +240,7 @@ const AttendanceCalendar = () => {
                             : 'Late — No Short Leave Applied')
                         : cell.title;
                       return (
-                        <td key={d} style={{ padding: '0.3rem', textAlign: 'center', background: weekend ? 'rgba(107,114,128,0.05)' : 'transparent' }}>
+                        <td key={d} style={{ padding: '0.3rem', textAlign: 'center', background: treatAsWeekend ? 'rgba(107,114,128,0.05)' : 'transparent' }}>
                           {status && (
                             <div title={cellTitle} style={{ position: 'relative', width: '26px', height: '26px', borderRadius: '4px', background: cell.bg, color: cell.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700, margin: '0 auto' }}>
                               {cell.label}
@@ -242,6 +254,7 @@ const AttendanceCalendar = () => {
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#f59e0b', padding: '0.5rem 0.75rem' }}>{summary.late}</td>
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#0891b2', padding: '0.5rem 0.75rem' }}>{summary.short_leave}</td>
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#e11d48', padding: '0.5rem 0.75rem' }}>{summary.missing}</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700, color: '#2563eb', padding: '0.5rem 0.75rem' }}>{summary.roster}</td>
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#3b82f6', padding: '0.5rem 0.75rem' }}>{summary.leave}</td>
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#ef4444', padding: '0.5rem 0.75rem' }}>{summary.absent}</td>
                   </tr>

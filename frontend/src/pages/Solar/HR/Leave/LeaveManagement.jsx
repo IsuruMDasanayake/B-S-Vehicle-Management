@@ -23,14 +23,18 @@ const LEAVE_TYPE_COLORS = {
   casual:  '#a855f7',
   medical: '#f59e0b',
   short:   '#14b8a6',
+  roster:  '#2563eb',
 };
 
-const Badge = ({ status }) => {
+const Badge = ({ status, leaveType }) => {
   const s = STATUS_STYLE[status] || { color: '#9ca3af', bg: 'rgba(156,163,175,0.1)', label: status };
+  const isRoster = leaveType === 'roster';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.2rem 0.65rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700, background: s.bg, color: s.color, whiteSpace: 'nowrap' }}>
       {status === 'approved' && (
-        <span style={{ width: '18px', height: '18px', borderRadius: '4px', background: '#3b82f6', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.56rem', fontWeight: 800 }}>LV</span>
+        <span style={{ width: '18px', height: '18px', borderRadius: '4px', background: isRoster ? '#2563eb' : '#3b82f6', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.56rem', fontWeight: 800 }}>
+          {isRoster ? 'R' : 'LV'}
+        </span>
       )}
       {s.label}
     </span>
@@ -250,6 +254,7 @@ export default function LeaveManagement() {
                   <option value="casual">Casual</option>
                   <option value="medical">Medical</option>
                   <option value="short">Short</option>
+                  <option value="roster">Roster</option>
                 </select>
               </div>
               <div className="form-group" style={{ margin: 0 }}>
@@ -313,7 +318,7 @@ export default function LeaveManagement() {
                           </div>
                         </td>
                         <td style={{ padding: '0.85rem 1rem' }}>
-                          <Badge status={l.status} />
+                          <Badge status={l.status} leaveType={l.leave_type} />
                         </td>
                         <td style={{ padding: '0.85rem 1rem' }}>
                           {/* Visual approval pipeline (Single-stage GM Approval) */}
@@ -390,7 +395,14 @@ export default function LeaveManagement() {
                 <div key={emp.id} className="card" style={{ padding: '1.25rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{emp.name}</div>
+                      <div style={{ fontWeight: 700, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <span>{emp.name}</span>
+                        {emp.is_roster_employee && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '4px', background: '#dbeafe', color: '#1d4ed8' }}>
+                            ROSTER
+                          </span>
+                        )}
+                      </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>{emp.designation} · {emp.department}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>Joined: {fmtDate(emp.joined_date)}</div>
                     </div>

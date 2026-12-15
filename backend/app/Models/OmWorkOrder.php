@@ -236,4 +236,9 @@ class OmWorkOrder extends Model
     {
         return $this->hasMany(OmWorkOrderChecklist::class, 'om_work_order_id')->orderBy('sort_order');
     }
+
+    public function spareMovements(): HasMany
+    {
+        return $this->hasMany(OmSpareMovement::class, 'om_work_order_id')->orderByDesc('created_at');
+    }
 }

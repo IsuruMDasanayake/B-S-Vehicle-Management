@@ -370,6 +370,38 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('alerts/{omAlert}/status', [\App\Http\Controllers\Api\Solar\OM\OmAlertController::class, 'updateStatus']);
         Route::post('alerts/{omAlert}/convert-wo', [\App\Http\Controllers\Api\Solar\OM\OmAlertController::class, 'convertToWorkOrder']);
 
+        // Spare Parts & Inventory + Solar Finance Link (Phase 3)
+        Route::post('spares/finance-request', [\App\Http\Controllers\Api\Solar\OM\OmSparePartController::class, 'raiseFinanceRequest']);
+        Route::post('spares/{omSparePart}/movements', [\App\Http\Controllers\Api\Solar\OM\OmSparePartController::class, 'recordMovement']);
+        Route::apiResource('spares', \App\Http\Controllers\Api\Solar\OM\OmSparePartController::class)
+            ->parameters(['spares' => 'omSparePart'])
+            ->except(['show']);
+
+        // Warranty & RMA Tracking (Phase 3)
+        Route::apiResource('rmas', \App\Http\Controllers\Api\Solar\OM\OmRmaController::class)
+            ->parameters(['rmas' => 'omRmaCase'])
+            ->except(['show']);
+
+        // Predictive Inspections & Findings (Phase 3)
+        Route::get('inspections', [\App\Http\Controllers\Api\Solar\OM\OmInspectionController::class, 'index']);
+        Route::post('inspections', [\App\Http\Controllers\Api\Solar\OM\OmInspectionController::class, 'store']);
+        Route::delete('inspections/{omInspection}', [\App\Http\Controllers\Api\Solar\OM\OmInspectionController::class, 'destroy']);
+        Route::post('inspections/{omInspection}/findings', [\App\Http\Controllers\Api\Solar\OM\OmInspectionController::class, 'addFinding']);
+        Route::post('inspection-findings/{finding}/convert-wo', [\App\Http\Controllers\Api\Solar\OM\OmInspectionController::class, 'convertFindingToWorkOrder']);
+
+        // O&M Contracts, SLA Compliance & AMC Invoicing (Phase 3)
+        Route::apiResource('contracts', \App\Http\Controllers\Api\Solar\OM\OmContractController::class)
+            ->parameters(['contracts' => 'omContract'])
+            ->except(['show']);
+        Route::post('contracts/{omContract}/invoices', [\App\Http\Controllers\Api\Solar\OM\OmContractController::class, 'generateInvoice']);
+        Route::patch('invoices/{invoice}/status', [\App\Http\Controllers\Api\Solar\OM\OmContractController::class, 'updateInvoiceStatus']);
+        Route::get('invoices/{invoice}/pdf', [\App\Http\Controllers\Api\Solar\OM\OmContractController::class, 'downloadInvoicePdf']);
+
+        // Monthly O&M PDF Reports & Portfolio Analytics (Phase 3)
+        Route::get('reports/monthly', [\App\Http\Controllers\Api\Solar\OM\OmReportController::class, 'monthlyPreview']);
+        Route::get('reports/monthly/pdf', [\App\Http\Controllers\Api\Solar\OM\OmReportController::class, 'downloadMonthlyPdf']);
+        Route::get('reports/portfolio-analytics', [\App\Http\Controllers\Api\Solar\OM\OmReportController::class, 'portfolioAnalytics']);
+
         // Technician & O&M Sub-Contractor Mobile Links
         Route::apiResource('technician-links', \App\Http\Controllers\Api\Solar\OM\OmTechnicianLinkController::class)
             ->parameters(['technician-links' => 'omTechnicianLink'])
