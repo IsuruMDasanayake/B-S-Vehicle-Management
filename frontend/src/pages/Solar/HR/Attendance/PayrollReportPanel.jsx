@@ -352,8 +352,14 @@ export default function PayrollReportPanel({
                   <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>Late ({empPreviewData.summary?.total_late_minutes}m)</div>
                 </div>
                 <div style={{ background: 'var(--surface)', padding: '0.45rem 0.2rem', borderRadius: '6px', border: '1px solid var(--surface-2)' }}>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#2563eb' }}>{empPreviewData.summary?.days_leave}</div>
-                  <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>Leaves ({empPreviewData.summary?.short_leave_hours}h SL)</div>
+                  <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#2563eb' }}>
+                    {(empPreviewData.summary?.days_leave || 0) + (empPreviewData.summary?.days_roster || 0)}
+                  </div>
+                  <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+                    {(empPreviewData.summary?.days_roster || 0) > 0
+                      ? `Roster: ${empPreviewData.summary.days_roster}d · LV: ${empPreviewData.summary.days_leave}d`
+                      : `Leaves (${empPreviewData.summary?.short_leave_hours}h SL)`}
+                  </div>
                 </div>
                 <div style={{ background: 'var(--surface)', padding: '0.45rem 0.2rem', borderRadius: '6px', border: '1px solid var(--surface-2)' }}>
                   <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#dc2626' }}>{empPreviewData.summary?.days_absent}</div>

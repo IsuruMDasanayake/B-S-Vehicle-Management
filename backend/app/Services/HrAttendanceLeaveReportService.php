@@ -447,6 +447,7 @@ class HrAttendanceLeaveReportService
             'present'             => 0,
             'late'                => 0,
             'half_day'            => 0,
+            'roster'              => 0,
             'leave'               => 0,
             'absent'              => 0,
             'total_working_hours' => 0.0,
@@ -487,6 +488,7 @@ class HrAttendanceLeaveReportService
             $present = 0;
             $late    = 0;
             $halfDay = 0;
+            $roster  = 0;
             $leave   = 0;
             $absent  = 0;
 
@@ -495,21 +497,22 @@ class HrAttendanceLeaveReportService
                 $st  = $att?->status;
 
                 if (isset($approvedLeaveDates[$dStr]) && (!$att || empty($att->clock_in_time) || $st === 'absent')) {
-                    $st = 'leave';
+                    $st = $approvedLeaveDates[$dStr] === 'roster' ? 'roster' : 'leave';
                 } elseif (!$st) {
                     $st = 'absent';
                 }
 
-                if ($st === 'present') $present++;
+                if ($st === 'present' || $st === 'short_leave') $present++;
                 elseif ($st === 'late') $late++;
                 elseif ($st === 'half_day') $halfDay++;
+                elseif ($st === 'roster') $roster++;
                 elseif ($st === 'leave') $leave++;
                 else $absent++;
             }
 
             $hours = round((float) $emp->attendances->sum('working_hours'), 1);
             $attended = $present + $late + ($halfDay * 0.5);
-            $denom = max(1, count($empElapsedDates) - $leave);
+            $denom = max(1, count($empElapsedDates) - $leave - $roster);
             $rate = count($empElapsedDates) > 0
                 ? min(100.0, round(($attended / $denom) * 100, 1))
                 : 0.0;
@@ -523,6 +526,7 @@ class HrAttendanceLeaveReportService
                 'present'             => $present,
                 'late'                => $late,
                 'half_day'            => $halfDay,
+                'roster'              => $roster,
                 'leave'               => $leave,
                 'absent'              => $absent,
                 'short_leave_hours'   => $shortLeaveHours,
@@ -533,6 +537,7 @@ class HrAttendanceLeaveReportService
             $totals['present']  += $present;
             $totals['late']     += $late;
             $totals['half_day'] += $halfDay;
+            $totals['roster']   += $roster;
             $totals['leave']    += $leave;
             $totals['absent']   += $absent;
             $totals['total_working_hours'] += $hours;
@@ -628,6 +633,7 @@ class HrAttendanceLeaveReportService
             'Present (P)',
             'Late (L)',
             'Half Day (H)',
+            'Roster (R)',
             'Approved Leave (LV)',
             'Absent (A)',
             'Short Leave (Hrs)',
@@ -644,6 +650,7 @@ class HrAttendanceLeaveReportService
                 $emp['present'],
                 $emp['late'],
                 $emp['half_day'],
+                $emp['roster'] ?? 0,
                 $emp['leave'],
                 $emp['absent'],
                 $emp['short_leave_hours'],
@@ -978,6 +985,11 @@ class HrAttendanceLeaveReportService
                 } else {
                     $totals['leave']++;
                 }
+            } elseif ($att && $status === 'roster') {
+                $status = 'roster';
+                $statusLabel = 'Roster Leave';
+                $totals['roster']++;
+                $totals['leave_breakdown']['roster']++;
             } elseif ($att && !empty($att->clock_in_time)) {
                 if ($status === 'missing' || (empty($att->clock_out_time) && !$isToday && !$isFuture)) {
                     $status = 'missing';
@@ -1002,10 +1014,6 @@ class HrAttendanceLeaveReportService
                     $statusLabel = ucfirst($status ?: 'Present');
                     $totals['present']++;
                 }
-            } elseif ($att && $status === 'roster') {
-                $statusLabel = 'Roster Leave';
-                $totals['roster']++;
-                $totals['leave_breakdown']['roster']++;
             } elseif ($att && $status === 'short_leave') {
                 $statusLabel = 'Short Leave';
                 $totals['short_leave']++;
@@ -1395,7 +1403,7 @@ HTML;
         $lines[] = implode(',', array_map($escape, ['--- PAYROLL & ATTENDANCE SUMMARY ---']));
         $lines[] = implode(',', array_map($escape, ['Total Calendar Days', $sum['calendar_days'], 'Working Days (Mon-Fri)', $sum['working_days'], 'Weekend Days', $sum['weekend_days']]));
         $lines[] = implode(',', array_map($escape, ['Present Days (Full)', $sum['days_present'], 'Late Arrival Days', $sum['days_late'], 'Total Late Minutes', $sum['total_late_minutes'] . ' mins (' . $sum['total_late_formatted'] . ')']));
-        $lines[] = implode(',', array_map($escape, ['Missing Clock-outs', $sum['days_missing'], 'Half Days Worked', $sum['days_half_day'], 'Approved Leave Days', $sum['days_leave']]));
+        $lines[] = implode(',', array_map($escape, ['Missing Clock-outs', $sum['days_missing'], 'Half Days Worked', $sum['days_half_day'], 'Roster Leave Days (R)', $sum['days_roster'] ?? 0, 'Approved Leave Days (LV)', $sum['days_leave']]));
         $lines[] = implode(',', array_map($escape, ['Paid Leave Days', $sum['paid_leave_days'], 'No-Pay Leave Days', $sum['nopay_leave_days'], 'Short Leave Hours', $sum['short_leave_hours'] . ' hrs']));
         $lines[] = implode(',', array_map($escape, ['Unauthorized Absent Days', $sum['days_absent'], 'Total Actual Working Hours', $sum['total_working_hours'] . ' hrs', 'Standard Required Hours', $sum['standard_required_hours'] . ' hrs']));
         $lines[] = implode(',', array_map($escape, ['Overtime Hours', $sum['total_overtime_hours'] . ' hrs', 'Early Departure Minutes', $sum['total_early_minutes'] . ' mins (' . $sum['total_early_formatted'] . ')', 'Attendance Rate', $sum['attendance_rate'] . '%']));
