@@ -918,7 +918,7 @@ class HrAttendanceController extends Controller
                 'short_leave'          => $att->where('status', 'short_leave')->count(),
                 'half_day'             => $att->where('status', 'half_day')->count(),
                 'missing'              => $att->where('status', 'missing')->count(),
-                'roster'               => $rosterDaysCount,
+                'roster'               => $rosterDaysCount + $att->where('status', 'roster')->count(),
                 'leave'                => $leaveDaysCount + $att->where('status', 'leave')->count(),
                 'absent'               => $att->where('status', 'absent')->count(),
                 'total_working_hours' => round($att->sum('working_hours'), 1),
