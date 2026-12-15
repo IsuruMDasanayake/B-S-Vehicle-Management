@@ -23,6 +23,7 @@ const LEAVE_TYPE_COLORS = {
   casual:  '#a855f7',
   medical: '#f59e0b',
   short:   '#14b8a6',
+  roster:  '#2563eb',
 };
 
 const LEAVE_TYPES = [
@@ -30,10 +31,12 @@ const LEAVE_TYPES = [
   { key: 'casual',  label: 'Casual Leave' },
   { key: 'medical', label: 'Medical Leave' },
   { key: 'short',   label: 'Short Leave' },
+  { key: 'roster',  label: 'Roster Leave' },
 ];
 
-const Badge = ({ status }) => {
+const Badge = ({ status, leaveType }) => {
   const s = STATUS_STYLE[status] || { color: '#9ca3af', bg: 'rgba(156,163,175,0.1)', label: status };
+  const isRoster = leaveType === 'roster';
   return (
     <span style={{
       padding: '0.2rem 0.65rem',
@@ -48,7 +51,9 @@ const Badge = ({ status }) => {
       whiteSpace: 'nowrap',
     }}>
       {status === 'approved' && (
-        <span style={{ width: '18px', height: '18px', borderRadius: '4px', background: '#3b82f6', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.56rem', fontWeight: 800 }}>LV</span>
+        <span style={{ width: '18px', height: '18px', borderRadius: '4px', background: isRoster ? '#2563eb' : '#3b82f6', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.56rem', fontWeight: 800 }}>
+          {isRoster ? 'R' : 'LV'}
+        </span>
       )}
       {s.label}
     </span>
@@ -178,18 +183,25 @@ const PortalLeave = () => {
     }
   };
 
+  const isRosterEmployee = balances.some(b => b.key === 'roster');
+  const availableLeaveTypes = isRosterEmployee
+    ? LEAVE_TYPES
+    : LEAVE_TYPES.filter(t => t.key !== 'roster');
+
   // ── Personal Leave Handlers ──
-  const calcDays = (start, end) => {
+  const calcDays = (start, end, includeWeekends = false) => {
     if (!start || !end) return 0;
     let d = new Date(start + 'T00:00:00'), count = 0;
     const e = new Date(end + 'T00:00:00');
     while (d <= e) {
       const day = d.getDay();
-      if (day !== 0 && day !== 6) count++;
+      if (includeWeekends || (day !== 0 && day !== 6)) count++;
       d.setDate(d.getDate() + 1);
     }
     return count;
   };
+
+  const includeWeekendsInCount = isRosterEmployee || form.leave_type === 'roster';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -207,7 +219,7 @@ const PortalLeave = () => {
         return;
       }
       submitData.hours_count = null;
-      let d = calcDays(form.start_date, form.end_date);
+      let d = calcDays(form.start_date, form.end_date, includeWeekendsInCount);
       if (form.is_half_day && form.start_date === form.end_date) d = 0.5;
       submitData.days_count = d;
     }
@@ -266,7 +278,7 @@ const PortalLeave = () => {
     }
   };
 
-  const days = calcDays(form.start_date, form.end_date);
+  const days = calcDays(form.start_date, form.end_date, includeWeekendsInCount);
 
   if (loading) return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
@@ -382,20 +394,34 @@ const PortalLeave = () => {
             {balances.map(b => (
               <div key={b.key} className="card" style={{ padding: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>{b.type}</span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{b.used} used · {b.total} total</span>
+                  <span style={{ fontWeight: 600, fontSize: '0.875rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    {b.type}
+                    {b.key === 'roster' && (
+                      <span style={{ fontSize: '0.62rem', fontWeight: 800, padding: '0.1rem 0.35rem', borderRadius: '4px', background: '#2563eb', color: '#fff' }}>R</span>
+                    )}
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {b.used} used · {b.total} {b.key === 'roster' ? 'earned' : 'total'}
+                  </span>
                 </div>
                 <div style={{ background: 'var(--surface-2)', borderRadius: '999px', height: '8px', overflow: 'hidden' }}>
                   <div style={{
                     width: `${Math.min(100, (b.used / (b.total || 1)) * 100)}%`,
                     height: '100%',
-                    background: b.remaining > 2 ? '#22c55e' : b.remaining > 0 ? '#f59e0b' : '#ef4444',
+                    background: b.key === 'roster' ? '#2563eb' : (b.remaining > 2 ? '#22c55e' : b.remaining > 0 ? '#f59e0b' : '#ef4444'),
                     borderRadius: '999px',
                     transition: 'width 0.5s ease',
                   }} />
                 </div>
-                <div style={{ textAlign: 'right', fontSize: '0.8rem', marginTop: '0.3rem', fontWeight: 700, color: b.remaining > 0 ? '#22c55e' : '#ef4444' }}>
-                  {b.remaining} {b.unit} remaining
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.35rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {b.key === 'roster' ? (
+                    <span style={{ fontSize: '0.72rem', color: '#2563eb', fontWeight: 500 }}>
+                      {b.worked_days ?? 0} working days · {b.next_cycle_progress ?? 0}/10 toward next +3 days
+                    </span>
+                  ) : <span />}
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: b.remaining > 0 ? '#22c55e' : '#ef4444' }}>
+                    {b.remaining} {b.unit} remaining
+                  </span>
                 </div>
               </div>
             ))}
@@ -440,7 +466,7 @@ const PortalLeave = () => {
                         )}
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
-                        <Badge status={r.status} />
+                        <Badge status={r.status} leaveType={r.leave_type} />
                         {r.status === 'pending' && (
                           <button
                             onClick={() => handleCancel(r.id)}
@@ -557,7 +583,7 @@ const PortalLeave = () => {
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                         <TypeBadge type={leave.leave_type} />
-                        <Badge status={leave.status} />
+                        <Badge status={leave.status} leaveType={leave.leave_type} />
                       </div>
                     </div>
 
@@ -642,7 +668,7 @@ const PortalLeave = () => {
               <div className="form-group" style={{ marginBottom: '1rem' }}>
                 <label className="form-label">Leave Type</label>
                 <select className="form-control" value={form.leave_type} onChange={e => setForm({ ...form, leave_type: e.target.value })}>
-                  {LEAVE_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                  {availableLeaveTypes.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
                 </select>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: form.leave_type === 'short' ? '1fr' : '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
@@ -754,7 +780,7 @@ const PortalLeave = () => {
             {/* Grid rows */}
             {[
               ['Leave Type', <TypeBadge type={selectedDetail.leave_type} />],
-              ['Status', <Badge status={selectedDetail.status} />],
+              ['Status', <Badge status={selectedDetail.status} leaveType={selectedDetail.leave_type} />],
               ['Start Date', selectedDetail.start_date ? selectedDetail.start_date.split('T')[0] : '—'],
               ['End Date', selectedDetail.end_date ? selectedDetail.end_date.split('T')[0] : '—'],
               ['Duration', selectedDetail.leave_type === 'short' ? `${selectedDetail.hours_count} hour(s)` : `${Number(selectedDetail.days_count).toFixed(2)} working day(s)`],

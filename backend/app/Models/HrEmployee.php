@@ -15,14 +15,15 @@ class HrEmployee extends Model
         'phone', 'personal_email', 'company_email', 'address',
         'emergency_contact_name', 'emergency_contact_phone',
         'epf_no', 'employment_type', 'joined_date', 'probation_end_date',
-        'work_location', 'status', 'basic_salary',
+        'work_location', 'is_roster_employee', 'status', 'basic_salary',
     ];
 
     protected $casts = [
         'dob'               => 'date:Y-m-d',
         'joined_date'       => 'date:Y-m-d',
         'probation_end_date'=> 'date:Y-m-d',
-        'basic_salary'      => 'decimal:2',
+        'basic_salary'       => 'decimal:2',
+        'is_roster_employee' => 'boolean',
     ];
 
     protected $appends = ['photo_url'];

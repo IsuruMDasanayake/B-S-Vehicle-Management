@@ -18,6 +18,7 @@ const STATUS_CELL = {
   missing:     { label: 'M',   color: '#fff', bg: '#e11d48',           title: 'Missing Attendance' },
   absent:      { label: 'A',   color: '#fff', bg: '#ef4444',           title: 'Absent' },
   half_day:    { label: 'H',   color: '#fff', bg: '#8b5cf6',           title: 'Half Day' },
+  roster:      { label: 'R',   color: '#fff', bg: '#2563eb',           title: 'Roster Leave' },
   leave:       { label: 'LV',  color: '#fff', bg: '#3b82f6',           title: 'Leave' },
   weekend:     { label: '—',   color: '#9ca3af', bg: 'var(--surface)', title: 'Weekend' },
 };
@@ -370,14 +371,16 @@ const PortalAttendance = () => {
   const days = getDays(year, month);
   const firstDay = new Date(year, month, 1).getDay();
 
-  // Compute monthly stats across calendar days (including approved leaves & past weekday absences)
+  const isRosterEmployee = Boolean(reportData?.employee?.is_roster_employee);
+
+  // Compute monthly stats across calendar days (for Roster employees, Sat & Sun are normal working days)
   const stats = Array.from({ length: days }, (_, i) => i + 1).reduce((a, d) => {
     const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
-    const weekend = isWeekend(dateStr);
+    const treatAsWeekend = isWeekend(dateStr) && !isRosterEmployee;
     const rec = byDate[dateStr];
     let status = rec?.status;
-    if (!status && !weekend && dateStr <= todayStr) status = 'absent';
-    if (weekend) status = 'weekend';
+    if (!status && !treatAsWeekend && dateStr <= todayStr) status = 'absent';
+    if (treatAsWeekend) status = 'weekend';
     if (status && status !== 'weekend') {
       a[status] = (a[status] || 0) + 1;
     }
@@ -1229,6 +1232,7 @@ const PortalAttendance = () => {
                   { key: 'missing',     label: 'Missing',         color: '#e11d48' },
                   { key: 'absent',      label: 'Absent',          color: '#ef4444' },
                   { key: 'half_day',    label: 'Half Day',        color: '#8b5cf6' },
+                  ...(isRosterEmployee || (stats.roster || 0) > 0 ? [{ key: 'roster', label: 'Roster (R)', color: '#2563eb' }] : []),
                   { key: 'leave',       label: 'Leave',           color: '#3b82f6' },
                 ].map(s => (
                   <div key={s.key} className="card" style={{ padding: '0.55rem 0.25rem', textAlign: 'center' }}>
@@ -1273,11 +1277,11 @@ const PortalAttendance = () => {
                   {Array.from({ length: firstDay }).map((_, i) => <div key={`e${i}`} />)}
                   {Array.from({ length: days }, (_, i) => i + 1).map(d => {
                     const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
-                    const weekend = isWeekend(dateStr);
+                    const treatAsWeekend = isWeekend(dateStr) && !isRosterEmployee;
                     const rec = byDate[dateStr];
                     let status = rec?.status;
-                    if (!status && !weekend && dateStr <= todayStr) status = 'absent';
-                    if (weekend) status = 'weekend';
+                    if (!status && !treatAsWeekend && dateStr <= todayStr) status = 'absent';
+                    if (treatAsWeekend) status = 'weekend';
                     const cell = STATUS_CELL[status];
                     const isToday = dateStr === todayStr;
                     const hasShortLeave = status === 'late' && Boolean(rec?.has_short_leave);
@@ -1341,7 +1345,9 @@ const PortalAttendance = () => {
                           )}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                          {r.status === 'leave' ? (
+                          {r.status === 'roster' ? (
+                            <span style={{ color: '#2563eb', fontWeight: 700 }}>{r.notes || 'Roster Leave'}</span>
+                          ) : r.status === 'leave' ? (
                             <span style={{ color: '#3b82f6', fontWeight: 600 }}>{r.notes || 'Approved Leave'}</span>
                           ) : (
                             <>

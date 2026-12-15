@@ -414,7 +414,13 @@ class HrAttendanceLeaveReportService
 
         $workingDays = 0;
         $elapsedWorkingDates = [];
+        $allCalendarDays = 0;
+        $allElapsedCalendarDates = [];
         for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
+            $allCalendarDays++;
+            if ($d->lte($effectiveEnd)) {
+                $allElapsedCalendarDates[] = $d->toDateString();
+            }
             if (!$d->isWeekend() || $period === 'daily') {
                 $workingDays++;
                 if ($d->lte($effectiveEnd)) {
@@ -455,6 +461,10 @@ class HrAttendanceLeaveReportService
                 $attByDate[$dStr] = $a;
             }
 
+            $isRosterEmp = (bool) $emp->is_roster_employee;
+            $empElapsedDates = $isRosterEmp ? $allElapsedCalendarDates : $elapsedWorkingDates;
+            $empWorkingDays  = $isRosterEmp ? $allCalendarDays : $workingDays;
+
             $approvedLeaveDates = [];
             $shortLeaveHours = 0;
             foreach ($emp->leaves as $lv) {
@@ -468,7 +478,7 @@ class HrAttendanceLeaveReportService
                 if ($lEnd->gt($end)) $lEnd = $end->copy();
 
                 for ($d = $lStart->copy(); $d->lte($lEnd); $d->addDay()) {
-                    if (!$d->isWeekend()) {
+                    if ($isRosterEmp || $lv->leave_type === 'roster' || !$d->isWeekend()) {
                         $approvedLeaveDates[$d->toDateString()] = $lv->leave_type;
                     }
                 }
@@ -480,7 +490,7 @@ class HrAttendanceLeaveReportService
             $leave   = 0;
             $absent  = 0;
 
-            foreach ($elapsedWorkingDates as $dStr) {
+            foreach ($empElapsedDates as $dStr) {
                 $att = $attByDate[$dStr] ?? null;
                 $st  = $att?->status;
 
@@ -499,8 +509,8 @@ class HrAttendanceLeaveReportService
 
             $hours = round((float) $emp->attendances->sum('working_hours'), 1);
             $attended = $present + $late + ($halfDay * 0.5);
-            $denom = max(1, count($elapsedWorkingDates) - $leave);
-            $rate = count($elapsedWorkingDates) > 0
+            $denom = max(1, count($empElapsedDates) - $leave);
+            $rate = count($empElapsedDates) > 0
                 ? min(100.0, round(($attended / $denom) * 100, 1))
                 : 0.0;
 
@@ -509,7 +519,7 @@ class HrAttendanceLeaveReportService
                 'epf_no'              => $emp->epf_no ?: $emp->employee_id,
                 'name'                => $emp->full_name,
                 'department'          => $emp->department?->name ?? 'N/A',
-                'working_days'        => $workingDays,
+                'working_days'        => $empWorkingDays,
                 'present'             => $present,
                 'late'                => $late,
                 'half_day'            => $halfDay,
@@ -854,6 +864,8 @@ class HrAttendanceLeaveReportService
         $shortLeaveByDate = [];
         $shortLeaveTotalHours = 0;
 
+        $isRosterEmp = (bool) $employee->is_roster_employee;
+
         foreach ($leaves as $lv) {
             if ($lv->leave_type === 'short') {
                 $sDate = substr((string) $lv->start_date, 0, 10);
@@ -868,7 +880,7 @@ class HrAttendanceLeaveReportService
             if ($lEnd->gt($endOfMonth))     $lEnd   = $endOfMonth->copy();
 
             for ($d = $lStart->copy(); $d->lte($lEnd); $d->addDay()) {
-                if (!$d->isWeekend()) {
+                if ($isRosterEmp || $lv->leave_type === 'roster' || !$d->isWeekend()) {
                     $leaveByDate[$d->toDateString()] = $lv;
                 }
             }
@@ -885,6 +897,7 @@ class HrAttendanceLeaveReportService
             'short_leave'              => 0,
             'missing'                  => 0,
             'half_day'                 => 0,
+            'roster'                   => 0,
             'leave'                    => 0,
             'absent'                   => 0,
             'total_working_hours'      => 0.0,
@@ -896,6 +909,7 @@ class HrAttendanceLeaveReportService
                 'annual'  => 0,
                 'casual'  => 0,
                 'medical' => 0,
+                'roster'  => 0,
                 'nopay'   => 0,
                 'other'   => 0,
             ],
@@ -903,7 +917,8 @@ class HrAttendanceLeaveReportService
 
         for ($d = $startOfMonth->copy(); $d->lte($endOfMonth); $d->addDay()) {
             $dateStr   = $d->toDateString();
-            $isWeekend = $d->isWeekend();
+            // For Roster / Site employees, Saturdays & Sundays are normal working days
+            $isWeekend = $isRosterEmp ? false : $d->isWeekend();
             $isFuture  = $d->gt($today);
             $isToday   = $d->isSameDay($today);
 
@@ -950,15 +965,19 @@ class HrAttendanceLeaveReportService
 
             // Status resolution
             if ($lv && (!$att || empty($att->clock_in_time) || $status === 'absent')) {
-                $status = 'leave';
-                $statusLabel = ucfirst($lv->leave_type) . ' Leave';
                 $lType = strtolower($lv->leave_type);
+                $status = $lType === 'roster' ? 'roster' : 'leave';
+                $statusLabel = ucfirst($lv->leave_type) . ' Leave';
                 if (isset($totals['leave_breakdown'][$lType])) {
                     $totals['leave_breakdown'][$lType]++;
                 } else {
                     $totals['leave_breakdown']['other']++;
                 }
-                $totals['leave']++;
+                if ($lType === 'roster') {
+                    $totals['roster']++;
+                } else {
+                    $totals['leave']++;
+                }
             } elseif ($att && !empty($att->clock_in_time)) {
                 if ($status === 'missing' || (empty($att->clock_out_time) && !$isToday && !$isFuture)) {
                     $status = 'missing';
@@ -983,6 +1002,10 @@ class HrAttendanceLeaveReportService
                     $statusLabel = ucfirst($status ?: 'Present');
                     $totals['present']++;
                 }
+            } elseif ($att && $status === 'roster') {
+                $statusLabel = 'Roster Leave';
+                $totals['roster']++;
+                $totals['leave_breakdown']['roster']++;
             } elseif ($att && $status === 'short_leave') {
                 $statusLabel = 'Short Leave';
                 $totals['short_leave']++;
@@ -1062,6 +1085,7 @@ class HrAttendanceLeaveReportService
         $paidLeaves = $totals['leave_breakdown']['annual']
                     + $totals['leave_breakdown']['casual']
                     + $totals['leave_breakdown']['medical']
+                    + $totals['leave_breakdown']['roster']
                     + $totals['leave_breakdown']['other'];
         $noPayLeaves = $totals['leave_breakdown']['nopay'];
 
@@ -1069,7 +1093,7 @@ class HrAttendanceLeaveReportService
         $unpaidDeductionDays = $totals['absent'] + ($totals['half_day'] * 0.5) + $noPayLeaves + $totals['missing'];
 
         $standardRequiredHours = $totals['working_days'] * 8.5;
-        $effectiveElapsedWorkingDays = max(1, $totals['present'] + $totals['late'] + $totals['short_leave'] + $totals['half_day'] + $totals['leave'] + $totals['absent'] + $totals['missing']);
+        $effectiveElapsedWorkingDays = max(1, $totals['present'] + $totals['late'] + $totals['short_leave'] + $totals['half_day'] + $totals['roster'] + $totals['leave'] + $totals['absent'] + $totals['missing']);
         $attendanceRate = round(($payableDays / $effectiveElapsedWorkingDays) * 100, 1);
 
         $payrollSummary = [
@@ -1081,6 +1105,7 @@ class HrAttendanceLeaveReportService
             'days_short_leave'            => $totals['short_leave'],
             'days_missing'                => $totals['missing'],
             'days_half_day'               => $totals['half_day'],
+            'days_roster'                 => $totals['roster'],
             'days_leave'                  => $totals['leave'],
             'paid_leave_days'             => $paidLeaves,
             'nopay_leave_days'            => $noPayLeaves,
@@ -1112,8 +1137,9 @@ class HrAttendanceLeaveReportService
                 'employment_type' => ucfirst(str_replace('_', ' ', $employee->employment_type ?? 'Permanent')),
                 'joined_date'     => $employee->joined_date ? Carbon::parse($employee->joined_date)->format('Y-m-d') : '—',
                 'basic_salary'    => $employee->basic_salary ? (float) $employee->basic_salary : null,
-                'work_location'   => $employee->work_location ?? '—',
-                'email'           => $employee->company_email ?: $employee->user?->email,
+                'work_location'      => $employee->work_location ?? '—',
+                'is_roster_employee' => $isRosterEmp,
+                'email'              => $employee->company_email ?: $employee->user?->email,
                 'phone'           => $employee->phone ?: '—',
             ],
             'month'        => $month,
@@ -1143,6 +1169,7 @@ class HrAttendanceLeaveReportService
             'short_leave' => 'background:#cffafe;color:#0e7490;',
             'missing'     => 'background:#ffe4e6;color:#e11d48;font-weight:700;',
             'half_day'    => 'background:#f3e8ff;color:#7c3aed;',
+            'roster'      => 'background:#dbeafe;color:#1d4ed8;font-weight:700;',
             'leave'       => 'background:#dbeafe;color:#1d4ed8;',
             'absent'      => 'background:#fee2e2;color:#b91c1c;font-weight:700;',
             'weekend'     => 'background:#f1f5f9;color:#64748b;',

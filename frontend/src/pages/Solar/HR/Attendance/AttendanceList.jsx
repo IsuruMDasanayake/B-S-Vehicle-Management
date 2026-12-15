@@ -16,6 +16,7 @@ const STATUS_MAP = {
   late:        { label: 'Late',               color: '#f59e0b', bg: 'rgba(245,158,11,0.1)' },
   short_leave: { label: 'Short Leave',        color: '#0891b2', bg: 'rgba(6,182,212,0.12)' },
   half_day:    { label: 'Half Day',           color: '#8b5cf6', bg: 'rgba(139,92,246,0.1)' },
+  roster:      { label: 'Roster',             color: '#2563eb', bg: 'rgba(37,99,235,0.12)' },
   leave:       { label: 'Leave',              color: '#3b82f6', bg: 'rgba(59,130,246,0.12)' },
   absent:      { label: 'Absent',             color: '#ef4444', bg: 'rgba(239,68,68,0.1)' },
   missing:     { label: 'Missing Attendance', color: '#e11d48', bg: 'rgba(225,29,72,0.12)' },
@@ -31,6 +32,14 @@ const REASON_LABELS = {
 };
 
 const StatusBadge = ({ status }) => {
+  if (status === 'roster') {
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.2rem 0.6rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, background: 'rgba(37,99,235,0.12)', color: '#2563eb' }}>
+        <span style={{ width: '18px', height: '18px', borderRadius: '4px', background: '#2563eb', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.58rem', fontWeight: 800 }}>R</span>
+        Roster
+      </span>
+    );
+  }
   if (status === 'leave') {
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.2rem 0.6rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, background: 'rgba(59,130,246,0.12)', color: '#3b82f6' }}>
@@ -164,7 +173,7 @@ const AttendanceList = () => {
     acc[status] = (acc[status] || 0) + 1;
     acc.total++;
     return acc;
-  }, { total: 0, present: 0, late: 0, short_leave: 0, missing: 0, absent: 0, half_day: 0, leave: 0 });
+  }, { total: 0, present: 0, late: 0, short_leave: 0, missing: 0, absent: 0, half_day: 0, roster: 0, leave: 0 });
 
   const toLocalISO = (utcStr) => {
     if (!utcStr) return '';
@@ -479,6 +488,7 @@ const AttendanceList = () => {
               { key: 'late',        label: 'Late',             val: totals.late,        color: '#f59e0b',  bg: 'rgba(245,158,11,0.1)' },
               { key: 'short_leave', label: 'Short Leave (SL)', val: totals.short_leave, color: '#0891b2',  bg: 'rgba(6,182,212,0.12)' },
               { key: 'missing',     label: 'Missing',          val: totals.missing,     color: '#e11d48',  bg: 'rgba(225,29,72,0.12)' },
+              { key: 'roster',      label: 'Roster (R)',       val: totals.roster,      color: '#2563eb',  bg: 'rgba(37,99,235,0.12)' },
               { key: 'leave',       label: 'Leave (LV)',       val: totals.leave,       color: '#3b82f6',  bg: 'rgba(59,130,246,0.12)' },
               { key: 'absent',      label: 'Absent',           val: totals.absent,      color: '#ef4444',  bg: 'rgba(239,68,68,0.1)' },
               { key: 'half_day',    label: 'Half Day',         val: totals.half_day,    color: '#8b5cf6',  bg: 'rgba(139,92,246,0.1)' },
@@ -1192,7 +1202,20 @@ const AttendanceList = () => {
               </div>
               <div className="form-group" style={{ marginBottom: '1rem' }}>
                 <label className="form-label">Status</label>
-                <select className="form-control" value={editForm.status} onChange={e => setEditForm({ ...editForm, status: e.target.value })}>
+                <select
+                  className="form-control"
+                  value={editForm.status}
+                  onChange={e => {
+                    const nextStatus = e.target.value;
+                    setEditForm(prev => ({
+                      ...prev,
+                      status: nextStatus,
+                      ...(nextStatus === 'roster' || nextStatus === 'leave' || nextStatus === 'absent'
+                        ? { clock_in_time: '', clock_out_time: '' }
+                        : {}),
+                    }));
+                  }}
+                >
                   {Object.entries(STATUS_MAP).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                 </select>
               </div>
@@ -1228,7 +1251,20 @@ const AttendanceList = () => {
               </div>
               <div className="form-group" style={{ marginBottom: '1rem' }}>
                 <label className="form-label">Status</label>
-                <select className="form-control" value={addForm.status} onChange={e => setAddForm({ ...addForm, status: e.target.value })}>
+                <select
+                  className="form-control"
+                  value={addForm.status}
+                  onChange={e => {
+                    const nextStatus = e.target.value;
+                    setAddForm(prev => ({
+                      ...prev,
+                      status: nextStatus,
+                      ...(nextStatus === 'roster' || nextStatus === 'leave' || nextStatus === 'absent'
+                        ? { clock_in_time: '', clock_out_time: '' }
+                        : {}),
+                    }));
+                  }}
+                >
                   {Object.entries(STATUS_MAP).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                 </select>
               </div>

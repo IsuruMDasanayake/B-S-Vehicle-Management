@@ -26,7 +26,7 @@ const EmployeeForm = () => {
     epf_no: '',
     department_id: '', designation_id: '', manager_id: '',
     employment_type: 'permanent', joined_date: '', probation_end_date: '',
-    work_location: 'Office', status: 'active', basic_salary: '',
+    work_location: 'Office', is_roster_employee: false, status: 'active', basic_salary: '',
     create_user_account: true, user_password: '',
   });
 
@@ -61,6 +61,7 @@ const EmployeeForm = () => {
             joined_date: data.joined_date ? data.joined_date.split('T')[0] : '',
             probation_end_date: data.probation_end_date ? data.probation_end_date.split('T')[0] : '',
             work_location: data.work_location || 'Office',
+            is_roster_employee: Boolean(data.is_roster_employee),
             status: data.status || 'active',
             basic_salary: data.basic_salary || '',
             create_user_account: false,
@@ -284,6 +285,25 @@ const EmployeeForm = () => {
                   <select className="form-control" style={inputStyle} value={form.status} onChange={e => set('status', e.target.value)}>
                     <option value="active">Active</option><option value="probation">Probation</option><option value="on_leave">On Leave</option><option value="resigned">Resigned</option><option value="terminated">Terminated</option>
                   </select>
+                </div>
+                <div className="form-group" style={{ gridColumn: '1/-1', background: 'rgba(37,99,235,0.06)', border: '1px solid rgba(37,99,235,0.2)', borderRadius: 'var(--radius-md)', padding: '0.85rem 1rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.is_roster_employee)}
+                      onChange={e => set('is_roster_employee', e.target.checked)}
+                      style={{ width: '17px', height: '17px', accentColor: '#2563eb' }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#1d4ed8', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <span>Roster / Site Employee</span>
+                        <span style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem', borderRadius: '4px', background: '#2563eb', color: '#fff', fontWeight: 800 }}>R</span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                        Works weekends (Sat &amp; Sun are normal working days) and earns 3 Roster leave days for every 10 working days.
+                      </div>
+                    </div>
+                  </label>
                 </div>
                 <div className="form-group" style={{ gridColumn: '1/-1' }}><label className="form-label">Basic Salary (LKR)</label><input type="number" className="form-control" style={inputStyle} value={form.basic_salary} onChange={e => set('basic_salary', e.target.value)} placeholder="e.g. 85000" /></div>
               </div>
