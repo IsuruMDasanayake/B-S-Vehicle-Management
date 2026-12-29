@@ -14,11 +14,13 @@ import {
   ExternalLink,
   ShieldCheck,
   Edit,
-  Trash2
+  Trash2,
+  FileBarChart2
 } from 'lucide-react';
 import api from '../../../../services/api';
 import toast from 'react-hot-toast';
 import VoucherModal from '../Vouchers/VoucherModal';
+import ReplenishmentReportModal from './ReplenishmentReportModal';
 
 const CATEGORIES = [
   'Transport & Fuel',
@@ -28,7 +30,10 @@ const CATEGORIES = [
   'Courier & Postal',
   'Safety Gear / Consumables',
   'Emergency Site Expense',
-  'General / Office'
+  'General / Office',
+  'Stationeries',
+  'Subscriptions',
+  'Others'
 ];
 
 const PettyCashList = () => {
@@ -48,6 +53,8 @@ const PettyCashList = () => {
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [selectedVoucherForPrint, setSelectedVoucherForPrint] = useState(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [selectedReplenishmentForReport, setSelectedReplenishmentForReport] = useState(null);
+  const [showReportModal, setShowReportModal] = useState(false);
 
   // Voucher Form
   const [voucherForm, setVoucherForm] = useState({
@@ -137,7 +144,7 @@ const PettyCashList = () => {
       data.append('type', voucherForm.type);
       data.append('amount', voucherForm.amount);
       data.append('paid_to', voucherForm.paid_to);
-      data.append('category', voucherForm.category);
+      data.append('category', voucherForm.type === 'replenishment' ? '' : (voucherForm.category || CATEGORIES[0]));
       data.append('solar_project_id', voucherForm.solar_project_id || '');
       data.append('notes', voucherForm.notes);
       if (voucherFile) {
@@ -362,7 +369,9 @@ const PettyCashList = () => {
                       </td>
                       <td style={{ padding: '1rem' }}>
                         <div style={{ fontWeight: 600 }}>{tx.paid_to || 'N/A'}</div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{tx.category}</div>
+                        {isExpense && tx.category && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{tx.category}</div>
+                        )}
                       </td>
                       <td style={{ padding: '1rem', maxWidth: '240px' }}>
                         {tx.notes ? (
@@ -383,6 +392,31 @@ const PettyCashList = () => {
                       </td>
                       <td style={{ padding: '1rem', textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                          {!isExpense && (
+                            <button
+                              onClick={() => {
+                                setSelectedReplenishmentForReport(tx);
+                                setShowReportModal(true);
+                              }}
+                              className="btn btn-secondary"
+                              style={{
+                                padding: '0.35rem 0.6rem',
+                                fontSize: '0.74rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                fontWeight: 600,
+                                backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                                border: '1px solid rgba(16, 185, 129, 0.35)',
+                                color: '#047857',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title="Download Last Expenses Report"
+                            >
+                              <FileBarChart2 size={13} /> Expenses Report
+                            </button>
+                          )}
+
                           <button
                             onClick={() => {
                               setSelectedVoucherForPrint(tx);
@@ -547,21 +581,23 @@ const PettyCashList = () => {
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
-                  Category
-                </label>
-                <select
-                  className="form-control"
-                  value={voucherForm.category}
-                  onChange={(e) => setVoucherForm(prev => ({ ...prev, category: e.target.value }))}
-                  style={{ width: '100%' }}
-                >
-                  {CATEGORIES.map(c => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </div>
+              {voucherForm.type !== 'replenishment' && (
+                <div className="form-group">
+                  <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                    Category
+                  </label>
+                  <select
+                    className="form-control"
+                    value={voucherForm.category}
+                    onChange={(e) => setVoucherForm(prev => ({ ...prev, category: e.target.value }))}
+                    style={{ width: '100%' }}
+                  >
+                    {CATEGORIES.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="form-group">
                 <label className="form-label" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem' }}>
@@ -787,6 +823,13 @@ const PettyCashList = () => {
         onClose={() => setShowPrintModal(false)}
         voucher={selectedVoucherForPrint}
         type="PCV"
+      />
+
+      {/* Replenishment Last Expenses Report Modal */}
+      <ReplenishmentReportModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        replenishmentVoucher={selectedReplenishmentForReport}
       />
     </div>
   );

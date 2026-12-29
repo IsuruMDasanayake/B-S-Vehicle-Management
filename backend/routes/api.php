@@ -288,6 +288,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('petty-cash/transactions', [\App\Http\Controllers\Api\Solar\Finance\SolarPettyCashController::class, 'storeTransaction']);
         Route::match(['put', 'post'], 'petty-cash/transactions/{id}', [\App\Http\Controllers\Api\Solar\Finance\SolarPettyCashController::class, 'updateTransaction']);
         Route::delete('petty-cash/transactions/{id}', [\App\Http\Controllers\Api\Solar\Finance\SolarPettyCashController::class, 'destroyTransaction']);
+        Route::get('petty-cash/transactions/{id}/replenishment-report', [\App\Http\Controllers\Api\Solar\Finance\SolarPettyCashController::class, 'replenishmentReport']);
         Route::get('petty-cash/analytics', [\App\Http\Controllers\Api\Solar\Finance\SolarPettyCashController::class, 'analytics']);
 
         // Cash Requests & Approvals

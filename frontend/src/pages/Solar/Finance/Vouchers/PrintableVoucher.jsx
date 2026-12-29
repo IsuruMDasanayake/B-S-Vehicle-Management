@@ -25,7 +25,9 @@ const PrintableVoucher = forwardRef(({ voucher, type = 'PCV' }, ref) => {
 
   const payee = isPCV ? (voucher.paid_to || 'Bearer / Cash') : (voucher.requester?.name || 'Assigned Custodian');
   const payeeNic = voucher.payee_nic || voucher.beneficiary_nic || 'N/A';
-  const category = voucher.category || 'Site Materials & Consumables';
+  const category = (isPCV && voucher.type === 'replenishment')
+    ? 'Float Replenishment'
+    : (voucher.category || 'Site Materials & Consumables');
   const purpose = isPCV ? (voucher.notes || voucher.purpose || 'Petty cash field expense') : (voucher.purpose || 'Site cash advance');
 
   const custodianName = isPCV

@@ -85,7 +85,7 @@ class SolarPettyCashController extends Controller
             'type'             => 'required|in:expense,replenishment',
             'amount'           => 'required|numeric|min:1',
             'paid_to'          => 'nullable|string|max:150',
-            'category'         => 'required|string',
+            'category'         => 'nullable|string|required_if:type,expense',
             'solar_project_id' => 'nullable|exists:solar_projects,id',
             'receipt'          => 'nullable|image|max:10240',
             'notes'            => 'nullable|string',
@@ -109,13 +109,15 @@ class SolarPettyCashController extends Controller
             $nextSeq = (SolarPettyCashTransaction::max('id') ?? 0) + 1;
             $voucherNo = 'PCV-' . date('Ym') . '-' . sprintf('%04d', $nextSeq);
 
+            $category = $validated['type'] === 'replenishment' ? '' : ($validated['category'] ?? '');
+
             $transaction = SolarPettyCashTransaction::create([
                 'account_id'       => $account->id,
                 'voucher_no'       => $voucherNo,
                 'type'             => $validated['type'],
                 'amount'           => $validated['amount'],
                 'paid_to'          => $validated['paid_to'] ?? '',
-                'category'         => $validated['category'],
+                'category'         => $category,
                 'solar_project_id' => $validated['solar_project_id'] ?? $account->solar_project_id,
                 'receipt_url'      => $receiptUrl,
                 'notes'            => $validated['notes'] ?? '',
@@ -123,9 +125,10 @@ class SolarPettyCashController extends Controller
                 'approved_by'      => auth()->id(),
             ]);
 
+            $categorySuffix = $category !== '' ? " ({$category})" : '';
             \App\Services\SolarFinanceActivityService::log(
                 'voucher_created',
-                "Created {$validated['type']} voucher #{$voucherNo} for LKR " . number_format($validated['amount'], 2) . " ({$validated['category']})",
+                "Created {$validated['type']} voucher #{$voucherNo} for LKR " . number_format($validated['amount'], 2) . $categorySuffix,
                 $transaction,
                 ['voucher_no' => $voucherNo, 'amount' => $validated['amount'], 'type' => $validated['type']]
             );
@@ -156,7 +159,7 @@ class SolarPettyCashController extends Controller
             'type'             => 'required|in:expense,replenishment',
             'amount'           => 'required|numeric|min:1',
             'paid_to'          => 'nullable|string|max:150',
-            'category'         => 'required|string',
+            'category'         => 'nullable|string|required_if:type,expense',
             'solar_project_id' => 'nullable|exists:solar_projects,id',
             'receipt'          => 'nullable|image|max:10240',
             'notes'            => 'nullable|string',
@@ -218,12 +221,13 @@ class SolarPettyCashController extends Controller
             }
 
             $oldAmount = $transaction->amount;
+            $category = $validated['type'] === 'replenishment' ? '' : ($validated['category'] ?? '');
             $transaction->update([
                 'account_id'       => $newAccount->id,
                 'type'             => $validated['type'],
                 'amount'           => $validated['amount'],
                 'paid_to'          => $validated['paid_to'] ?? '',
-                'category'         => $validated['category'],
+                'category'         => $category,
                 'solar_project_id' => $validated['solar_project_id'] ?? $newAccount->solar_project_id,
                 'receipt_url'      => $receiptUrl,
                 'notes'            => $validated['notes'] ?? '',
@@ -298,6 +302,176 @@ class SolarPettyCashController extends Controller
                 'new_balance' => $account->current_balance,
             ]);
         });
+    }
+
+    /**
+     * Generate categorized expense report for the cycle covered by a float replenishment.
+     */
+    public function replenishmentReport($id)
+    {
+        $replenishment = SolarPettyCashTransaction::with([
+            'account.custodian:id,name,email',
+            'account.project:id,name',
+            'recorder:id,name',
+            'approver:id,name',
+        ])->findOrFail($id);
+
+        if ($replenishment->type !== 'replenishment') {
+            return response()->json([
+                'message' => 'Expense cycle reports can only be generated for float replenishment vouchers.'
+            ], 422);
+        }
+
+        // Find the immediately preceding replenishment for the same float account
+        $prevReplenishment = SolarPettyCashTransaction::where('account_id', $replenishment->account_id)
+            ->where('type', 'replenishment')
+            ->where(function ($q) use ($replenishment) {
+                $q->where('created_at', '<', $replenishment->created_at)
+                  ->orWhere(function ($q2) use ($replenishment) {
+                      $q2->where('created_at', '=', $replenishment->created_at)
+                         ->where('id', '<', $replenishment->id);
+                  });
+            })
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+
+        // Fetch all expense transactions for this float account within the replenishment cycle
+        $expensesQuery = SolarPettyCashTransaction::with([
+            'recorder:id,name',
+            'project:id,name',
+            'approver:id,name',
+        ])
+            ->where('account_id', $replenishment->account_id)
+            ->where('type', 'expense')
+            ->where(function ($q) use ($replenishment) {
+                $q->where('created_at', '<', $replenishment->created_at)
+                  ->orWhere(function ($q2) use ($replenishment) {
+                      $q2->where('created_at', '=', $replenishment->created_at)
+                         ->where('id', '<', $replenishment->id);
+                  });
+            });
+
+        if ($prevReplenishment) {
+            $expensesQuery->where(function ($q) use ($prevReplenishment) {
+                $q->where('created_at', '>', $prevReplenishment->created_at)
+                  ->orWhere(function ($q2) use ($prevReplenishment) {
+                      $q2->where('created_at', '=', $prevReplenishment->created_at)
+                         ->where('id', '>', $prevReplenishment->id);
+                  });
+            });
+        }
+
+        $expenses = $expensesQuery
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $totalExpenses = (float) $expenses->sum('amount');
+        $replenishmentAmount = (float) $replenishment->amount;
+        $expenseCount = $expenses->count();
+
+        // Group expenses by category
+        $grouped = $expenses->groupBy(function ($tx) {
+            $cat = trim((string) ($tx->category ?? ''));
+            return $cat !== '' ? $cat : 'Others';
+        });
+
+        $categories = [];
+        foreach ($grouped as $categoryName => $items) {
+            $catTotal = (float) $items->sum('amount');
+            $pct = $totalExpenses > 0 ? round(($catTotal / $totalExpenses) * 100, 1) : 0;
+
+            $categories[] = [
+                'category'   => $categoryName,
+                'count'      => $items->count(),
+                'total'      => $catTotal,
+                'percentage' => $pct,
+                'items'      => $items->map(function ($tx) {
+                    return [
+                        'id'           => $tx->id,
+                        'voucher_no'   => $tx->voucher_no,
+                        'date'         => $tx->created_at ? $tx->created_at->toIso8601String() : null,
+                        'paid_to'      => $tx->paid_to ?: 'N/A',
+                        'category'     => trim((string) ($tx->category ?? '')) !== '' ? $tx->category : 'Others',
+                        'notes'        => $tx->notes ?: '',
+                        'amount'       => (float) $tx->amount,
+                        'recorder'     => $tx->recorder?->name ?? 'Staff',
+                        'project_name' => $tx->project?->name ?? null,
+                        'receipt_url'  => $tx->receipt_url,
+                    ];
+                })->values(),
+            ];
+        }
+
+        usort($categories, fn($a, $b) => $b['total'] <=> $a['total']);
+
+        $periodFrom = $prevReplenishment?->created_at
+            ?? $expenses->first()?->created_at
+            ?? $replenishment->account?->created_at;
+
+        $largestExpense = $expenses->sortByDesc('amount')->first();
+
+        return response()->json([
+            'replenishment' => [
+                'id'            => $replenishment->id,
+                'voucher_no'    => $replenishment->voucher_no,
+                'amount'        => $replenishmentAmount,
+                'paid_to'       => $replenishment->paid_to ?: 'Float Account',
+                'notes'         => $replenishment->notes ?: 'Float Replenishment',
+                'created_at'    => $replenishment->created_at?->toIso8601String(),
+                'recorder_name' => $replenishment->recorder?->name ?? 'Finance Admin',
+                'approver_name' => $replenishment->approver?->name ?? 'Finance Department',
+            ],
+            'account' => [
+                'id'              => $replenishment->account?->id,
+                'account_name'    => $replenishment->account?->account_name ?? 'Petty Cash Float',
+                'custodian_name'  => $replenishment->account?->custodian?->name ?? 'Assigned Custodian',
+                'custodian_email' => $replenishment->account?->custodian?->email ?? '',
+                'project_name'    => $replenishment->account?->project?->name ?? 'General Custody',
+                'initial_float'   => (float) ($replenishment->account?->initial_float ?? 0),
+                'current_balance' => (float) ($replenishment->account?->current_balance ?? 0),
+            ],
+            'period' => [
+                'from'                      => $periodFrom?->toIso8601String(),
+                'to'                        => $replenishment->created_at?->toIso8601String(),
+                'previous_replenishment_no' => $prevReplenishment?->voucher_no,
+            ],
+            'summary' => [
+                'total_expenses'       => $totalExpenses,
+                'replenishment_amount' => $replenishmentAmount,
+                'variance'             => round($replenishmentAmount - $totalExpenses, 2),
+                'expense_count'        => $expenseCount,
+                'category_count'       => count($categories),
+                'average_expense'      => $expenseCount > 0 ? round($totalExpenses / $expenseCount, 2) : 0,
+                'largest_expense'      => $largestExpense ? [
+                    'voucher_no' => $largestExpense->voucher_no,
+                    'amount'     => (float) $largestExpense->amount,
+                    'category'   => $largestExpense->category ?: 'Others',
+                    'paid_to'    => $largestExpense->paid_to ?: 'N/A',
+                ] : null,
+                'top_category'         => !empty($categories) ? [
+                    'category'   => $categories[0]['category'],
+                    'total'      => $categories[0]['total'],
+                    'percentage' => $categories[0]['percentage'],
+                ] : null,
+            ],
+            'categories' => $categories,
+            'expenses'   => $expenses->map(function ($tx) {
+                return [
+                    'id'           => $tx->id,
+                    'voucher_no'   => $tx->voucher_no,
+                    'date'         => $tx->created_at?->toIso8601String(),
+                    'paid_to'      => $tx->paid_to ?: 'N/A',
+                    'category'     => trim((string) ($tx->category ?? '')) !== '' ? $tx->category : 'Others',
+                    'notes'        => $tx->notes ?: '',
+                    'amount'       => (float) $tx->amount,
+                    'recorder'     => $tx->recorder?->name ?? 'Staff',
+                    'project_name' => $tx->project?->name ?? null,
+                    'receipt_url'  => $tx->receipt_url,
+                ];
+            })->values(),
+        ]);
     }
 
     /**
