@@ -3,7 +3,8 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   ChevronLeft, ChevronRight, Check, X, Clock, Loader2, AlertCircle, Calendar,
   Globe, MapPin, ExternalLink, Image as ImageIcon, CheckCircle2, Search,
-  Download, FileText, AlertTriangle, ShieldAlert, ArrowRight, UserCheck, Users
+  Download, FileText, AlertTriangle, ShieldAlert, ArrowRight, UserCheck, Users,
+  TrendingDown
 } from 'lucide-react';
 import api from '../../../../services/api';
 import toast from 'react-hot-toast';
