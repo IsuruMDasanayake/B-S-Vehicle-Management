@@ -103,7 +103,7 @@ const AttendanceCalendar = () => {
   const days = getDaysInMonth(year, month);
   const dayNums = Array.from({ length: days }, (_, i) => i + 1);
 
-  // Summary per employee
+  // Summary per employee (always includes actual weekend attendance / roster records)
   const getSummary = (emp) => {
     const rec = attendanceMap[emp.id] || {};
     const isRosterEmp = Boolean(emp.is_roster_employee);
@@ -111,9 +111,13 @@ const AttendanceCalendar = () => {
     const counts = { present: 0, late: 0, short_leave: 0, missing: 0, absent: 0, half_day: 0, roster: 0, leave: 0 };
     dayNums.forEach(d => {
       const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
-      if (!isRosterEmp && isWeekend(dateStr)) return;
+      const treatAsWeekend = isWeekend(dateStr) && !isRosterEmp;
       let s = rec[dateStr];
-      if (!s && dateStr <= todayStr) s = 'absent';
+      if (treatAsWeekend) {
+        if (!s || s === 'absent') return;
+      } else if (!s && dateStr <= todayStr) {
+        s = 'absent';
+      }
       if (s && counts[s] !== undefined) counts[s]++;
     });
     return counts;
@@ -227,7 +231,9 @@ const AttendanceCalendar = () => {
                       let status = attendanceMap[emp.id]?.[dateStr];
                       
                       if (treatAsWeekend) {
-                        status = 'weekend';
+                        if (!status || status === 'absent') {
+                          status = 'weekend';
+                        }
                       } else if (!status && dateStr <= todayStr) {
                         status = 'absent';
                       }
