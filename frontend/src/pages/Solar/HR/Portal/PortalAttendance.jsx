@@ -374,14 +374,17 @@ const PortalAttendance = () => {
 
   const isRosterEmployee = Boolean(reportData?.employee?.is_roster_employee);
 
-  // Compute monthly stats across calendar days (for Roster employees, Sat & Sun are normal working days)
+  // Compute monthly stats across calendar days (always includes actual weekend attendance / roster records)
   const stats = Array.from({ length: days }, (_, i) => i + 1).reduce((a, d) => {
     const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
     const treatAsWeekend = isWeekend(dateStr) && !isRosterEmployee;
     const rec = byDate[dateStr];
     let status = rec?.status;
-    if (!status && !treatAsWeekend && dateStr <= todayStr) status = 'absent';
-    if (treatAsWeekend) status = 'weekend';
+    if (treatAsWeekend) {
+      if (!status || status === 'absent') status = 'weekend';
+    } else if (!status && dateStr <= todayStr) {
+      status = 'absent';
+    }
     if (status && status !== 'weekend') {
       a[status] = (a[status] || 0) + 1;
     }
@@ -1281,8 +1284,11 @@ const PortalAttendance = () => {
                     const treatAsWeekend = isWeekend(dateStr) && !isRosterEmployee;
                     const rec = byDate[dateStr];
                     let status = rec?.status;
-                    if (!status && !treatAsWeekend && dateStr <= todayStr) status = 'absent';
-                    if (treatAsWeekend) status = 'weekend';
+                    if (treatAsWeekend) {
+                      if (!status || status === 'absent') status = 'weekend';
+                    } else if (!status && dateStr <= todayStr) {
+                      status = 'absent';
+                    }
                     const cell = STATUS_CELL[status];
                     const isToday = dateStr === todayStr;
                     const hasShortLeave = status === 'late' && Boolean(rec?.has_short_leave);
